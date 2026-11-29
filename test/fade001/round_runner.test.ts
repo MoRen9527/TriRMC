@@ -652,9 +652,14 @@ test('P4 挂载 choreography（CTO 裁第三形）：批准后挂树复制形/�
     // no-op：无 pending ref
     await tryCharterMount(io, st, params);
     assert.equal(st.charter_approval, undefined);
-    // 挂载：有 ref（复制形+周目录）
+    // 挂载：有 ref（复制形+周目录）——charter=签批后形态（批准块+规范化指纹·段三过门才暴露）
     const charter = path.join(runDir, 'charter-x.json');
-    writeFileSync(charter, '{"k":1}');
+    const { charterGateCheck, fingerprintBytes } = await import('../../src/fade001/charter_fingerprint.ts');
+    const baseDoc = { k: 1, cao_approval: { approved: true, approver: 'CAO', approved_at: 't', commit: '', content_sha256_16: '' } };
+    const fp = fingerprintBytes(Buffer.from(JSON.stringify(baseDoc, null, 2) + '\n', 'utf8'))[0];
+    baseDoc.cao_approval.content_sha256_16 = fp;
+    writeFileSync(charter, JSON.stringify(baseDoc, null, 2) + '\n', 'utf8');
+    assert.equal(charterGateCheck(readFileSync(charter)).code, 'PASS', 'fixture 自证=过门形态');
     st.pending_charter_ref = charter;
     st.charter_approval = 'CEO';  // 待批态
     const mErrs: string[] = [];

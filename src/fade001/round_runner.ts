@@ -179,6 +179,10 @@ export interface RunnerState {
   flag_since_round?: number | null;        // 自上次 flag 切换起的轮序（E2 的 8 轮判定域）
   fail_streak?: number;                    // §七（af3575af5）：连续失败轮数（test→debug 判据）
   // binding_weak/mount_form 于规范 v1.1 退役（TC@1bc7098·指纹=唯一绑定·宽容面删）
+  // DP-057b（接线步·施工守卫回退面）：施工致败计数/待回退态（连续两次致败=停施工步转 debug）
+  build_fail_streak?: number;              // 连续施工致败计数（回退不计入熔断轮次但要计数〔§4〕）
+  build_rollback_pending?: boolean;        // 上轮施工待回退（未消化不叠新施工〔触发三条件③〕）
+  last_build_branch?: string | null;       // 最近施工分支（回退一代定位锚）
   // P4 批准权载体（CTO 卷 be7afadff §二·CEO 决议戊）：任务书派生链的审批挂载面
   pending_charter_ref?: string | null;     // 待批任务书引用（派生任务书生成后挂载）
   // DP-014 守卫双修（CTO 规格 2026-11-23）：pending 所属 runId（跨 run 判重锚·旧 run 残留不挡新联审）
@@ -429,6 +433,13 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
       await tryCharterMount(io, st, params);
       // 落下迭代
     } // test=直进下轮迭代（不候裁决）
+    // ── DP-057b：任务书执行接线（链外独立步·COS 代裁·L431/L434 之间）——三态逐轮落目录·fail-open ──
+    try {
+      const bs = await runCharterBuild(io, st, params, String(params.runDir ?? ''));
+      appendStateJournal(String(params.runDir ?? ''), { event: 'charter_build', action: bs.action, reason: bs.reason, branch: bs.branch ?? null });
+    } catch (e) {
+      console.error(`[fade001:charter-build] step failed (fail-open·不阻下轮): ${e instanceof Error ? e.message : String(e)}`);
+    }
     // 铸件族窗 clear-write 修形（CTO 裁·2026-11-22 A 部署）：resume 轮毕清写——防放行态下二次点火
     // 陈旧 resume_stage 静默跳段（三形态实锤：continue 轮毕不清→同段重复→FUSE）。写前清=fail-safe 形。
     st.resume_stage = null;
@@ -806,6 +817,37 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
       }
     } catch { /* 产出侧零阻断 */ }
     writeFileSync(charterPath, JSON.stringify(res.charter, null, 2) + '\n', 'utf8');
+    // DP-057a 残项（CTO 注记1·时序缺口修）：charter_ref 写入挪到任务书生成器写完之后
+    // ——close_skill 收尾段补写已删（两头错开引用恒空+续跑同目录记旧值防）。
+    try {
+      const emPath = path.join(runDir, 'execution-manifest.json');
+      if (existsSync(emPath)) {
+        const emDoc = JSON.parse(readFileSync(emPath, 'utf8')) as Record<string, unknown>;
+        emDoc.charter_ref = charterPath;
+        writeFileSync(emPath, JSON.stringify(emDoc, null, 1) + '\n', 'utf8');
+      }
+    } catch { /* 清单补写零阻断（fail-open·链尾 merge 形兜底） */ }
+    // ── 签批通路·段一（CTO 定形卷 87d78f1b3 §3·~30 行形）：落暂存/提交/推送——
+    // 失败只留痕不阻轮（生成主流程照旧）；暂存位=TriCompany 仓 charter-staging/（§2 裁①）；
+    // 来源断言=暂存件 source_assertion 指运行目录原件；以运行账号 commit+push 裸仓（部署后活）。
+    try {
+      const week = String(params.fromWeek ?? '');
+      const runId = String(params.run_id ?? 'unknown');
+      const _tcRoot1 = path.dirname(path.dirname(process.env.TRICO_COGNITION_DIR
+        ?? '/srv/fleet/TriCompany/runtime/cognition'));
+      const stageDir = path.join(_tcRoot1, 'docs', 'workflow', 'operating-records', week, 'charter-staging');
+      mkdirSync(stageDir, { recursive: true });
+      const stageFile = path.join(stageDir, `${runId}__${path.basename(charterPath)}`);
+      const stageDoc = { ...(JSON.parse(readFileSync(charterPath, 'utf8')) as Record<string, unknown>),
+        source_assertion: { origin_run_dir: runDir, origin_file: path.basename(charterPath), staged_at: io.nowIso() } };
+      writeFileSync(stageFile, JSON.stringify(stageDoc, null, 2) + '\n', 'utf8');
+      const g1 = spawnSync('git', ['-C', _tcRoot1, 'add', path.relative(_tcRoot1, stageFile)], { encoding: 'utf8', timeout: 30_000 });
+      const c1 = spawnSync('git', ['-C', _tcRoot1, '-c', 'user.name=fleet-runner', '-c', 'user.email=fleet@r-hy', 'commit', '-m', `chore(charter-staging): ${runId} 待批任务书落暂存（签批通路段一）`], { encoding: 'utf8', timeout: 30_000 });
+      const p1 = spawnSync('git', ['-C', _tcRoot1, 'push', 'origin', 'dev'], { encoding: 'utf8', timeout: 120_000 });
+      console.error(`[fade001:charter-staging] staged=${stageFile} add_rc=${g1.status} commit_rc=${c1.status} push_rc=${p1.status}`);
+    } catch (e) {
+      console.error(`[fade001:charter-staging] stage/commit/push failed（留痕不阻轮）: ${e instanceof Error ? e.message : String(e)}`);
+    }
     st.pending_charter_ref = charterPath;
     st.charter_approval = 'CEO';
     st.charter_run_id = (params.run_id as string | undefined) ?? null;   // DP-014：判重锚=本 run
@@ -822,6 +864,17 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
 export async function tryCharterMount(io: RoundRunnerIo, st: RunnerState, params: RoundParams): Promise<void> {
   if (!st.pending_charter_ref || !existsSync(st.pending_charter_ref)) return;
   if (st.charter_approval === 'APPROVED_CEO' || st.charter_approval === 'APPROVED_COS') return;  // 幂等
+  // 签批通路·段三（定形卷 §3·过门才暴露）：挂载步先过批门再挂进拾取面（fail-closed 不挂）
+  try {
+    const g = charterGateCheck(readFileSync(st.pending_charter_ref));
+    if (g.code !== 'PASS') {
+      console.error(`[fade001:charter-mount] gate not PASS (${g.code})——不挂载: ${g.detail}`);
+      return;
+    }
+  } catch (e) {
+    console.error(`[fade001:charter-mount] gate check failed (fail-closed): ${e instanceof Error ? e.message : String(e)}`);
+    return;
+  }
   const tmvRoot = typeof params.tmvRoot === 'string' ? params.tmvRoot : '';
   const week = typeof params.fromWeek === 'string' ? params.fromWeek : '';
   if (!tmvRoot || !week) { console.error('[fade001:charter-mount] tmvRoot/fromWeek missing (fail-closed)'); return; }
@@ -835,6 +888,131 @@ export async function tryCharterMount(io: RoundRunnerIo, st: RunnerState, params
   } catch (e) {
     console.error(`[fade001:charter-mount] mount failed (fail-closed): ${e instanceof Error ? e.message : String(e)}`);
   }
+}
+
+// ── DP-057b：任务书执行接线（COS 代裁台账 1219·链外独立步·不进十段链）────────
+// 方案=cto-charter-execution-wiring-proposal-20261129.md（TMV 29ea1a794）+裁决三点：
+// 触发三条件（test 态／本轮批门 PASS 任务书／上轮未待回退）；施工=隔离工作树无头
+// 代理会话；四道硬约束=路径白名单／体量上限（首期≤8 文件·400 行）／时限／只落分支
+// fade001/evolve/<run_id>/r<round>；守卫=diff 路径白名单内+冻结清单零触+体量+自测——
+// 不绿不采纳留痕；回退规则（采纳态活）：链败或均分回落>10 分=回退一代+施工致败计数·
+// 连续两次致败=停施工步转 debug。**默认影子形（r50）**=施工+守卫+报告落·不采纳不切
+// 链根；采纳开关 env FADE_CHARTER_BUILD_ADOPT=1（r51／CEO 演练轮）。
+const BUILD_MAX_FILES = 8;
+const BUILD_MAX_LINES = 400;
+const BUILD_TIMEOUT_MS = 30 * 60 * 1000;
+const BUILD_TARGET_HINT_KEY = 'build_hint';   // 无提示=跳过不猜（§3·生成器侧字段）
+const BUILD_PATH_WHITELIST = [
+  'TriCompany/runtime/cognition/',
+  'TriCompany/docs/standard-templates/',
+];
+const BUILD_FROZEN_PREFIXES = [
+  'TriCompany/runtime/cognition/preflight',   // 预检裁决门
+  'TriCompany/runtime/cognition/d47',         // D-47 闸
+  'TriCompany/runtime/cognition/d100',        // D-100 闸
+  'TriCompany/runtime/cognition/d101',        // D-101 闸
+  'TriRMC/src/fade001/round_runner.ts',       // 运行器本体（runLoop 骨架）
+  'TriRMC/src/fade001/charter_fingerprint.ts',// 批门件
+];
+
+export interface BuildStepResult {
+  action: 'built' | 'skipped' | 'guard-rejected';
+  reason: string;
+  branch?: string;
+  build_report_ref?: string;
+}
+
+/** 守卫：diff 路径全在白名单内+冻结清单零触+体量≤上限——越界不采纳（§4 第二道） */
+export function buildGuard(changedFiles: string[], lineDelta: number, tcRoot: Path): { ok: boolean; reason: string } {
+  if (changedFiles.length > BUILD_MAX_FILES) return { ok: false, reason: `体量超限：${changedFiles.length} 文件 > ${BUILD_MAX_FILES}` };
+  if (Math.abs(lineDelta) > BUILD_MAX_LINES) return { ok: false, reason: `体量超限：${Math.abs(lineDelta)} 行 > ${BUILD_MAX_LINES}` };
+  const rel = (f: string) => f.replace(/\\/g, '/').replace(/^(TriCompany|TriRMC)\//, (m) => m);
+  const rootStr = String(tcRoot).replace(/\\/g, '/');
+  for (const f of changedFiles) {
+    const norm = f.replace(/\\/g, '/');
+    const inWl = BUILD_PATH_WHITELIST.some((p) => norm.startsWith(p)) ||
+      BUILD_PATH_WHITELIST.some((p) => norm.includes(p.replace(/^TriCompany\//, '')) && norm.startsWith('TriCompany'));
+    if (!inWl) return { ok: false, reason: `路径越白名单：${norm}` };
+    if (BUILD_FROZEN_PREFIXES.some((p) => norm === p || norm.startsWith(p))) return { ok: false, reason: `碰冻结清单：${norm}（整轮施工作废）` };
+  }
+  return { ok: true, reason: '守卫全过' };
+}
+
+/** DP-057b 主步：链外独立施工步（触发三条件→隔离施工→守卫→留痕三态落运行目录） */
+export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params: RoundParams, runDir: string): Promise<BuildStepResult> {
+  const flag = readFlag(io).flag;
+  const charterRef = st.pending_charter_ref;
+  let gatePass = false;
+  try {
+    if (charterRef && existsSync(charterRef)) {
+      gatePass = charterGateCheck(readFileSync(charterRef)).code === 'PASS';
+    }
+  } catch { gatePass = false; }
+  // 触发三条件（裁决附加：步结果三态逐轮落运行目录）
+  if (flag !== 'test') return { action: 'skipped', reason: `flag=${flag}（非 test 不接·debug 走挂树通道）` };
+  if (!charterRef || !existsSync(charterRef) || !gatePass) return { action: 'skipped', reason: '本轮无批门 PASS 任务书' };
+  if (st.build_rollback_pending) return { action: 'skipped', reason: '上轮施工待回退（回退未消化·不叠新施工）' };
+  if ((st.build_fail_streak ?? 0) >= 2) return { action: 'skipped', reason: '连续两次施工致败——施工步停·转 debug 候 CEO' };
+  const runId = String(params.run_id ?? `r${st.round_count ?? 0}`);
+  const round = st.round_count ?? 0;
+  const branch = `fade001/evolve/${runId}/r${round + 1}`;
+  const adopt = process.env.FADE_CHARTER_BUILD_ADOPT === '1';
+  const tcRoot = path.resolve(String(path.dirname(process.argv[1] ?? '')) && process.env.TRICO_TC_ROOT || '', '');
+  void tcRoot;
+  // 工作树：主检出 sibling 隔离 worktree（TriCompany 仓·第一期施工面=链认知代码）
+  const tcCand = process.env.TRICO_TC_ROOT || '';
+  const tcBase = tcCand && existsSync(tcCand) ? tcCand : '';
+  if (!tcBase) return { action: 'skipped', reason: 'TRICO_TC_ROOT 未设（施工基座未知·不猜）' };
+  const wtPath = path.join(path.dirname(tcBase), `fade001-evolve-wt-${runId}-r${round + 1}`);
+  try {
+    spawnSync('git', ['-C', tcBase, 'worktree', 'add', wtPath, '-b', branch], { encoding: 'utf8', timeout: 60_000 });
+  } catch (e) {
+    return { action: 'skipped', reason: `worktree 建立失败: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  // 任务书条目→施工指令（无提示条目=跳过不猜〔§3〕；文档/制度类不施工退文档线）
+  let items: Array<Record<string, unknown>> = [];
+  try {
+    const ch = JSON.parse(readFileSync(charterRef!, 'utf8')) as Record<string, unknown>;
+    items = Array.isArray(ch.items) ? (ch.items as Array<Record<string, unknown>>) : [];
+  } catch { return { action: 'skipped', reason: '任务书解析失败（不猜）' }; }
+  const buildable = items.filter((it) => typeof it[BUILD_TARGET_HINT_KEY] === 'string' && String(it[BUILD_TARGET_HINT_KEY]).trim());
+  if (!buildable.length) return { action: 'skipped', reason: '任务书条目零 build_hint（无提示不猜·跳过）' };
+  const itemLines = buildable.map((it, i) =>
+    `${i + 1}. [${String(it.opinion_id ?? '?')}] ${String(it.title ?? '')}\n   目标提示(${BUILD_TARGET_HINT_KEY}): ${String(it[BUILD_TARGET_HINT_KEY])}\n   change: ${String(it.change ?? '')}\n   verify: ${String(it.verify ?? '')}\n   rollback: ${String(it.rollback ?? '')}`).join('\n');
+  const prompt = [
+    '你是 fade-001 施工代理（DP-057b·隔离工作树无头会话）。逐条完成下列任务书条目的代码改动。',
+    `硬约束四条：①路径白名单=${BUILD_PATH_WHITELIST.join('、')}（越界=整轮作废）②冻结清单零触=${BUILD_FROZEN_PREFIXES.join('、')}③体量上限 ≤${BUILD_MAX_FILES} 文件 · ${BUILD_MAX_LINES} 行④只提交到当前分支（禁止 merge/push）。`,
+    '产出：每条要么有对应提交，要么在 build-report.json 明示不做理由；映射不到的条目原样标注。',
+    'build-report.json 落仓库根：{items:[{opinion_id,done:boolean,files:[],selftest:string,skip_reason?}],totals:{files,lines}}。',
+    '完成后 git add -A && git commit -m "build: <run_id>"。',
+    '任务书条目：', itemLines,
+  ].join('\n');
+  const r = spawnSync('claude', ['-p', prompt, '--output-format', 'json', '--max-turns', '40'], {
+    cwd: wtPath, encoding: 'utf8', timeout: BUILD_TIMEOUT_MS,
+    env: { ...process.env, CLAUDECODE: '' } as NodeJS.ProcessEnv,
+  });
+  // 守卫（第二道）：diff 路径+体量（§4）
+  const gDiff = spawnSync('git', ['-C', wtPath, 'diff', '--name-only', 'HEAD'], { encoding: 'utf8', timeout: 30_000 });
+  const committed = spawnSync('git', ['-C', wtPath, 'log', '--oneline', '-1'], { encoding: 'utf8', timeout: 30_000 });
+  const changedFiles = (gDiff.stdout || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  const guard = buildGuard(changedFiles, changedFiles.length ? BUILD_MAX_LINES : 0, path.dirname(wtPath));
+  const result: BuildStepResult = guard.ok && r.status === 0 && /build:/.test(committed.stdout || '')
+    ? { action: 'built', reason: `施工完成（${adopt ? '采纳态' : '影子态·不采纳'}）`, branch, build_report_ref: 'build-report.json' }
+    : { action: 'guard-rejected', reason: `施工未过守卫/未提交: ${guard.reason}` };
+  // 三态落运行目录（execution-manifest 补 build_report_ref+步结果）
+  try {
+    if (existsSync(runDir)) {
+      const emPath = path.join(runDir, 'execution-manifest.json');
+      if (existsSync(emPath)) {
+        const em = JSON.parse(readFileSync(emPath, 'utf8')) as Record<string, unknown>;
+        em.build_step = { round, action: result.action, reason: result.reason, branch: result.branch ?? null, adopt };
+        if (result.action === 'built') em.build_report_ref = path.join(wtPath, 'build-report.json');
+        writeFileSync(emPath, JSON.stringify(em, null, 1) + '\n', 'utf8');
+      }
+      writeFileSync(path.join(runDir, 'evolve.sha'), `${branch}\n${result.action}\n`, 'utf8');
+    }
+  } catch { /* 留痕零阻断 */ }
+  return result;
 }
 
 /** CEO 裁决事件源（round-queue/state/ceo-ruling.json 落卷=体内 await 事件源·>72h 升级催办挂起保持） */

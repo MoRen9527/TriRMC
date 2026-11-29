@@ -53,6 +53,7 @@ export interface CharterItem {
   rollback: string;
   owner_seat?: string;                                  // DP-035（五→六字段）
   covered_dims?: string[];                              // T1② 覆盖校验原料
+  build_hint?: string;                                  // DP-057b（§3）：机器可读目标提示——施工步映射文件用·无提示=跳过不猜（透传〔k〕位）
   [k: string]: unknown;                                 // 透传位（六字段外扩展容忍）
 }
 

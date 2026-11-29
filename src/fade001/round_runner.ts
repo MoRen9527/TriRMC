@@ -771,62 +771,14 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
       console.error(`[fade001:charter-hook] generator rejected（fail-closed 不写 pending）: ${res.reason ?? 'unknown'}`);
       return;
     }
-    // CAO 批机器门（CEO 令 22:57 + CAO 定稿 v1.0.1 + 一致性清单 #5）：
-    // 唯一判据 approved===true（余字段供核不供判）；拒因须三要素（code/detail/expected/fix）
+    // CAO 批机器门（消费处语义·复核修1 落定）：approved/指纹核验**只在消费处判**（挂载步/施工步两处已加）；
+    // 生成处序=生成→写件→**落暂存成束**→记待批——未签件照写照送签（拒形=「不置 pending+留痕」非在写件前 return）。
     const _caoA = (res.charter as unknown as Record<string, unknown>).cao_approval as
       Record<string, unknown> | undefined;
     const _gate = caoApprovalGate(_caoA);
-    if (!_gate.ok) {
-      console.error('[fade001:charter-hook] ' + JSON.stringify({
-        ok: false, code: _gate.code, reason: _gate.reason, detail: _gate.detail,
-        expected: _gate.expected, fix: _gate.fix,
-      }));
-      return;
-    }
     const stamp = io.nowIso().replace(/[-:.]/g, '');
     const charterPath = path.join(runDir, `charter-${stamp}.json`);
     writeFileSync(charterPath, JSON.stringify(res.charter, null, 2) + String.fromCharCode(10), 'utf8');
-    // CAO 批门规范 v1.1（TC@1bc7098 §三B）：指纹=唯一内容绑定（G2/G3·commit=信息字段不判）
-    const _anchor = verifyCharterContentAnchor(charterPath,
-      String((_caoA as Record<string, unknown>).commit ?? ''),
-      String((_caoA as Record<string, unknown>).content_sha256_16 ?? ''));
-    if (_anchor.state !== 'ok') {
-      console.error('[fade001:charter-hook] ' + JSON.stringify({
-        ok: false, code: _anchor.code,
-        reason: _anchor.state === 'tool_fail'
-          ? '批门工具/解析失败（fail-closed）·拒挂'
-          : (_anchor.code === 'FINGERPRINT_MISSING'
-            ? 'content_sha256_16 缺失（无指纹即不能挂）·拒挂'
-            : '批了·但内容变了（批失效）·须重签·拒挂'),
-        detail: String(_anchor.note ?? ''),
-        expected: _anchor.code === 'FINGERPRINT_MISSING'
-          ? 'cao_approval.content_sha256_16=规范化指纹（严格 UTF-8·两键置空·CRLF→LF·sha256 前 16）'
-          : '内容与批指纹一致',
-        fix: 'CAO 重签（写入 content_sha256_16 规范化指纹）后重挂',
-      }));
-      try { rmSync(charterPath, { force: true }); } catch { /* 清理零阻断 */ }
-      return;
-    }
-
-    // E3（CEO 进化架构 2026-11-26）：独立进化任务书（capability 项·COS 树协议消费）
-    try {
-      const evo = (res as { evolution?: unknown }).evolution;
-      if (evo) {
-        writeFileSync(path.join(runDir, `evolution-charter-${stamp}.json`),
-          JSON.stringify(evo, null, 2) + String.fromCharCode(10), 'utf8');
-      }
-    } catch { /* 产出侧零阻断 */ }
-    writeFileSync(charterPath, JSON.stringify(res.charter, null, 2) + '\n', 'utf8');
-    // DP-057a 残项（CTO 注记1·时序缺口修）：charter_ref 写入挪到任务书生成器写完之后
-    // ——close_skill 收尾段补写已删（两头错开引用恒空+续跑同目录记旧值防）。
-    try {
-      const emPath = path.join(runDir, 'execution-manifest.json');
-      if (existsSync(emPath)) {
-        const emDoc = JSON.parse(readFileSync(emPath, 'utf8')) as Record<string, unknown>;
-        emDoc.charter_ref = charterPath;
-        writeFileSync(emPath, JSON.stringify(emDoc, null, 1) + '\n', 'utf8');
-      }
-    } catch { /* 清单补写零阻断（fail-open·链尾 merge 形兜底） */ }
     // ── 签批通路·段一（CTO 定形卷 87d78f1b3 §3·复核修9 落在批门之前+成束形+本仓 tmvRoot 形）：
     // 生成、写件、**落暂存成束**（任务书连同来源件同束·断言全部束内仓内相对路径·原件只进溯源字段）、
     // 记待批——批门只在消费处判（挂载步/施工步·两处已加）。失败只留痕不阻轮。
@@ -845,8 +797,8 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
         const baseDoc = JSON.parse(readFileSync(charterPath, 'utf8')) as Record<string, unknown>;
         const stageDoc: Record<string, unknown> = { ...baseDoc,
           source_assertion: {
-            charter: path.relative(tmvRootS, stageFile).replace(/\\/g, '/'),
-            sources_dir: path.relative(tmvRootS, srcDir).replace(/\\/g, '/'),
+            charter: 'TriMetaverse/' + path.relative(tmvRootS, stageFile).replace(/\\/g, '/'),
+            sources_dir: 'TriMetaverse/' + path.relative(tmvRootS, srcDir).replace(/\\/g, '/'),
             origin_trace: { run_dir: runDir, origin_file: path.basename(charterPath) },   // 原件只作溯源信息
             staged_at: io.nowIso(),
           } };
@@ -871,6 +823,54 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
     } catch (e) {
       console.error(`[fade001:charter-staging] stage/commit/push failed（留痕不阻轮）: ${e instanceof Error ? e.message : String(e)}`);
     }
+    // CAO 批门规范 v1.1（TC@1bc7098 §三B）+ caoApprovalGate（消费处语义·复核修1）：
+    // 两层拒形=「不置 pending+留痕」（未签件保留=待签·**不 rm**——rm 会让暂存件/待签件消失）。
+    const _anchor = verifyCharterContentAnchor(charterPath,
+      String((_caoA as Record<string, unknown>).commit ?? ''),
+      String((_caoA as Record<string, unknown>).content_sha256_16 ?? ''));
+    const gateOk = _gate.ok && _anchor.state === 'ok';
+    if (!gateOk) {
+      console.error('[fade001:charter-hook] ' + JSON.stringify({
+        ok: false, pending_set: false,
+        code: _gate.ok ? _anchor.code : _gate.code,
+        reason: !_gate.ok
+          ? (_gate.reason ?? 'CAO 批缺失·拒挂任务书')
+          : (_anchor.state === 'tool_fail'
+            ? '批门工具/解析失败（fail-closed）·拒挂'
+            : (_anchor.code === 'FINGERPRINT_MISSING'
+              ? 'content_sha256_16 缺失（无指纹即不能挂）·拒挂'
+              : '批了·但内容变了（批失效）·须重签·拒挂')),
+        detail: !_gate.ok ? String(_gate.detail ?? '') : String(_anchor.note ?? ''),
+        expected: _gate.ok
+          ? (_anchor.code === 'FINGERPRINT_MISSING'
+            ? 'cao_approval.content_sha256_16=规范化指纹（严格 UTF-8·两键置空·CRLF→LF·sha256 前 16）'
+            : '内容与批指纹一致')
+          : 'approved: true（CAO 签批）',
+        fix: !_gate.ok ? 'CAO 签批（charter_sign）后重挂' : 'CAO 重签（写入 content_sha256_16 规范化指纹）后重挂',
+        note: '生成件照写照送签（段一成束已落）——拒=消费处不挂不施工·非销毁',
+      }));
+      return;   // 不置 pending（消费处 gate 会再判——挂载/施工步独立过门）
+    }
+
+    // E3（CEO 进化架构 2026-11-26）：独立进化任务书（capability 项·COS 树协议消费）
+    try {
+      const evo = (res as { evolution?: unknown }).evolution;
+      if (evo) {
+        writeFileSync(path.join(runDir, `evolution-charter-${stamp}.json`),
+          JSON.stringify(evo, null, 2) + String.fromCharCode(10), 'utf8');
+      }
+    } catch { /* 产出侧零阻断 */ }
+    writeFileSync(charterPath, JSON.stringify(res.charter, null, 2) + '\n', 'utf8');
+    // DP-057a 残项（CTO 注记1·时序缺口修）：charter_ref 写入挪到任务书生成器写完之后
+    // ——close_skill 收尾段补写已删（两头错开引用恒空+续跑同目录记旧值防）。
+    try {
+      const emPath = path.join(runDir, 'execution-manifest.json');
+      if (existsSync(emPath)) {
+        const emDoc = JSON.parse(readFileSync(emPath, 'utf8')) as Record<string, unknown>;
+        emDoc.charter_ref = charterPath;
+        writeFileSync(emPath, JSON.stringify(emDoc, null, 1) + '\n', 'utf8');
+      }
+    } catch { /* 清单补写零阻断（fail-open·链尾 merge 形兜底） */ }
     st.pending_charter_ref = charterPath;
     st.charter_approval = 'CEO';
     st.charter_run_id = (params.run_id as string | undefined) ?? null;   // DP-014：判重锚=本 run
@@ -961,13 +961,18 @@ export interface BuildStepResult {
 export function buildGuard(changedFiles: string[], lineDelta: number, tcRoot: Path): { ok: boolean; reason: string } {
   if (changedFiles.length > BUILD_MAX_FILES) return { ok: false, reason: `体量超限：${changedFiles.length} 文件 > ${BUILD_MAX_FILES}` };
   if (Math.abs(lineDelta) > BUILD_MAX_LINES) return { ok: false, reason: `体量超限：${Math.abs(lineDelta)} 行 > ${BUILD_MAX_LINES}` };
-  // 修6：路径归一（反斜杠→斜杠+去 ./ 前缀——相对形 startsWith 失配修）
+  // 修6（CTO 探针形落定）：施工工作树=TriCompany 仓→diff 吐**相对形**（runtime/cognition/x.py）——
+  // 归一=补仓名前缀再比对（白名单与冻结清单同一套归一）；**冻结判定提白名单前**（拒因准）。
+  const normalize = (f: string): string => {
+    let n = f.replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!n.startsWith('TriCompany/') && !n.startsWith('TriRMC/')) n = 'TriCompany/' + n;   // 施工基座仓相对形补仓名
+    return n;
+  };
   for (const f of changedFiles) {
-    const norm = f.replace(/\\/g, '/').replace(/^\.\//, '');
-    const inWl = BUILD_PATH_WHITELIST.some((p) => norm.startsWith(p)) ||
-      BUILD_PATH_WHITELIST.some((p) => norm.includes(p.replace(/^TriCompany\//, '')) && (norm.startsWith('TriCompany') || norm.startsWith('./TriCompany')));
-    if (!inWl) return { ok: false, reason: `路径越白名单：${norm}` };
+    const norm = normalize(f);
     if (BUILD_FROZEN_PREFIXES.some((p) => norm === p || norm.startsWith(p))) return { ok: false, reason: `碰冻结清单：${norm}（整轮施工作废）` };
+    const inWl = BUILD_PATH_WHITELIST.some((p) => norm.startsWith(p));
+    if (!inWl) return { ok: false, reason: `路径越白名单：${norm}` };
   }
   return { ok: true, reason: '守卫全过' };
 }
@@ -982,15 +987,26 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   if (!tcBase) return { action: 'skipped', reason: 'TRICO_TC_ROOT 未设（施工基座未知·不猜）' };
   let charterRef = charterOverride || '';
   if (!charterRef) {
-    // 循环内：按运行号到暂存束取签过件（先拉取——签批发生在开发区仓·拉回才见得到）
+    // 修3+修4（CTO 复核）：消费仓=段一用的**本仓**（tmvRoot——束落在本仓当周目录）·先拉取；
+    // 文件名不猜——扫束目录下**全部 JSON**·取过批门的那个。
     const week = String(params.fromWeek ?? '');
-    const stageDir = path.join(tcBase, 'docs', 'workflow', 'operating-records', week, 'charter-staging', String(params.run_id ?? ''));
-    try {
-      spawnSync('git', ['-C', tcBase, 'pull', '--ff-only', 'origin', 'dev'], { encoding: 'utf8', timeout: 120_000 });
-    } catch { /* 拉取失败不阻（束缺席→skip 留痕） */ }
-    if (existsSync(stageDir)) {
-      const cands = readdirSync(stageDir).filter((f) => /^charter-.*\.json$/.test(f)).sort();
-      if (cands.length) charterRef = path.join(stageDir, cands[cands.length - 1]);
+    const tmvRootS = String(params.tmvRoot ?? '');
+    if (tmvRootS) {
+      try {
+        spawnSync('git', ['-C', tmvRootS, 'pull', '--ff-only', 'origin', 'dev'], { encoding: 'utf8', timeout: 120_000 });
+      } catch { /* 拉取失败不阻（束缺席→skip 留痕） */ }
+      const stageDir = path.join(tmvRootS, 'docs', 'workflow', 'operating-records', week, 'charter-staging', String(params.run_id ?? ''));
+      if (existsSync(stageDir)) {
+        const cands = readdirSync(stageDir).filter((f) => f.endsWith('.json')).sort();
+        for (const c of cands) {
+          try {
+            if (charterGateCheck(readFileSync(path.join(stageDir, c)).code === 'PASS')) {
+              charterRef = path.join(stageDir, c);
+              break;
+            }
+          } catch { /* 坏卷跳过 */ }
+        }
+      }
     }
   }
   if (!charterRef || !existsSync(charterRef)) return { action: 'skipped', reason: '暂存束无签过任务书（生成件不进施工·段一/段二通路未通）' };

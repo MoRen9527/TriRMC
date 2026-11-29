@@ -183,6 +183,7 @@ export interface RunnerState {
   build_fail_streak?: number;              // 连续施工致败计数（回退不计入熔断轮次但要计数〔§4〕）
   build_rollback_pending?: boolean;        // 上轮施工待回退（未消化不叠新施工〔触发三条件③〕）
   last_build_branch?: string | null;       // 最近施工分支（回退一代定位锚）
+  prev_joint_avg?: number | null;          // 上一轮联审两对象均分（回退引擎回落判定基准）
   // P4 批准权载体（CTO 卷 be7afadff §二·CEO 决议戊）：任务书派生链的审批挂载面
   pending_charter_ref?: string | null;     // 待批任务书引用（派生任务书生成后挂载）
   // DP-014 守卫双修（CTO 规格 2026-11-23）：pending 所属 runId（跨 run 判重锚·旧 run 残留不挡新联审）
@@ -377,6 +378,15 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
     const run = await io.chainRunner.run(params, resumeStage);   // 十段链+Skill 段程序化 spawn（节 4 接装）
     if (!run.ok) {                                               // 款三纪律：段报错停 fail-closed
       st.fail_streak = (st.fail_streak ?? 0) + 1;
+      // DP-057b 回退引擎（采纳态·链败路）：有施工分支=回退一代+致败计数（连续两次停施工步）
+      if (process.env.FADE_CHARTER_BUILD_ADOPT === '1' && st.last_build_branch) {
+        const _tcBase = process.env.TRICO_TC_ROOT ?? '';
+        if (_tcBase) {
+          const rb = rollbackLastBuild(st, _tcBase);
+          appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback', trigger: 'chain_fail', streak: rb.streak, stop: rb.stopBuild, detail: rb.detail });
+          console.error(`[fade001:build-rollback] ${rb.detail}`);
+        }
+      }
       writeRunnerState(io, st);
       return { exit: { kind: 'failed', detail: `run failed: ${run.err ?? 'unknown'}` }, rounds_run: rounds, rounds_started: roundsStarted, final_state: st };
     }
@@ -563,6 +573,24 @@ export async function runJointReviewHook(io: RoundRunnerIo, st: RunnerState, par
     console.error('[fade001:joint-review] joint-review.json unreadable（grade unknown·按未达标走 charter 链）: '
       + (e instanceof Error ? e.message : String(e)));
   }
+  // DP-057b 回退引擎（采纳态·均分回落路）：两对象均分较上轮回落 >BUILD_ROLLBACK_DROP=回退一代+计数
+  try {
+    if (process.env.FADE_CHARTER_BUILD_ADOPT === '1' && st.last_build_branch
+      && grade.a !== null && grade.b !== null) {
+      const curAvg = (grade.a + grade.b) / 2;
+      const prevAvg = st.prev_joint_avg ?? null;
+      if (isScoreDrop(prevAvg, curAvg)) {
+        const _tcBaseR = process.env.TRICO_TC_ROOT ?? '';
+        if (_tcBaseR) {
+          const rb = rollbackLastBuild(st, _tcBaseR);
+          appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback', trigger: 'score_drop',
+            prev_avg: prevAvg, cur_avg: curAvg, streak: rb.streak, stop: rb.stopBuild, detail: rb.detail });
+          console.error(`[fade001:build-rollback] ${rb.detail}（prev=${prevAvg} cur=${curAvg}）`);
+        }
+      }
+    }
+    if (grade.a !== null && grade.b !== null) st.prev_joint_avg = (grade.a + grade.b) / 2;
+  } catch { /* 回退引擎零阻断 */ }
   // ── §七 state 自动升降级（CTO 方案 af3575af5·判据源=进化轴 A/B）──
   try {
     const _cur = readFlag(io).flag;
@@ -964,6 +992,45 @@ export interface BuildStepResult {
   build_report_ref?: string;
 }
 
+// ── DP-057b 第二批：回退引擎（裁决 §4·采纳态硬前置·CTO 21:27 令可开）────────
+// 触发（采纳态）：链失败 或 联审两对象均分较上一轮回落 >BUILD_ROLLBACK_DROP。
+// 动作：回退一代（分支重置到 base_commit）+ build_fail_streak 计数；连续 ≥2 =停施工步转 debug。
+// 回退不计入熔断轮次（§4）。
+const BUILD_ROLLBACK_DROP = 10;
+
+export interface RollbackResult { rolled: boolean; streak: number; stopBuild: boolean; detail: string }
+
+/** 回退一代：分支 HEAD 重置到 base_commit（施工前基线）·致败计数·连续两次致败判停。
+ *  采纳态由 runLoop 链败/回落两路调用；影子态不触发（无 last_build_branch）。 */
+export function rollbackLastBuild(st: RunnerState, tcBase: string): RollbackResult {
+  st.build_fail_streak = (st.build_fail_streak ?? 0) + 1;
+  const streak = st.build_fail_streak;
+  const stop = streak >= 2;
+  if (stop) st.build_rollback_pending = false;   // 停施工步=待回退清（转 debug 候 CEO）
+  let reverted = '';
+  if (st.last_build_branch) {
+    try {
+      const r = spawnSync('git', ['-C', tcBase, 'branch', '--list', st.last_build_branch.replace(/^fade001\/evolve\//, 'fade001/evolve/'), '--format=%(objectname)'], { encoding: 'utf8', timeout: 30_000 });
+      void r;
+      // 回退一代=分支指回施工前基线（base_commit 由调用方经 st 传入——此处按分支 rebase 到父提交形）
+      const r2 = spawnSync('git', ['-C', tcBase, 'rev-parse', `${st.last_build_branch}^`], { encoding: 'utf8', timeout: 30_000 });
+      const parent = (r2.stdout || '').trim();
+      if (parent) {
+        spawnSync('git', ['-C', tcBase, 'update-ref', `refs/heads/${st.last_build_branch}`, parent], { encoding: 'utf8', timeout: 30_000 });
+        reverted = parent.slice(0, 8);
+      }
+    } catch { /* 回退失败留痕（调用方 stderr） */ }
+  }
+  st.last_build_branch = null;
+  return { rolled: true, streak, stopBuild: stop, detail: `回退一代(${reverted})·致败计数=${streak}${stop ? '·连续两次=停施工步转debug' : ''}` };
+}
+
+/** 均分回落判定（联审两对象均分·与上一轮比较）：回落 >BUILD_ROLLBACK_DROP =真 */
+export function isScoreDrop(prevAvg: number | null, curAvg: number | null): boolean {
+  if (prevAvg === null || curAvg === null) return false;
+  return (prevAvg - curAvg) > BUILD_ROLLBACK_DROP;
+}
+
 /** 守卫：diff 路径全在白名单内+冻结清单零触+体量≤上限——越界不采纳（§4 第二道） */
 export function buildGuard(changedFiles: string[], lineDelta: number, tcRoot: Path): { ok: boolean; reason: string } {
   if (changedFiles.length > BUILD_MAX_FILES) return { ok: false, reason: `体量超限：${changedFiles.length} 文件 > ${BUILD_MAX_FILES}` };
@@ -1110,6 +1177,10 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
       writeFileSync(path.join(runDir, 'evolve.sha'), `${branch}\n${result.action}\n`, 'utf8');
     }
   } catch { /* 留痕零阻断 */ }
+  // CTO 三（20:58 裁）：施工步结束无论成败清工作树（分支留——提交在分支上不丢）
+  try {
+    spawnSync('git', ['-C', tcBase, 'worktree', 'remove', '--force', wtPath], { encoding: 'utf8', timeout: 60_000 });
+  } catch { /* 清理零阻断 */ }
   return result;
 }
 

@@ -8,6 +8,7 @@ const mode = (arg('mode') ?? 'shadow').toLowerCase();   // shadow | build
 const charter = arg('charter');                          // 签过暂存件（显式·CTO 二轮修1）
 const week = arg('week') ?? '';                          // 2026-W48 形（挂载步同形）
 const tmvRoot = arg('tmv-root') ?? 'D:/Code/ai/TriMetaverse';   // 开发区缺省形
+const traceDir = arg('trace-dir') ?? process.env.TEMP + '/dp052b-trace';   // 循环外留痕目录（evolve.sha/build_step 落点·不落暂存位）
 const itemsRange = arg('items');                       // 单条影子形：--items 5-5
 if (!runDir || !runId) {
   console.error('usage: charter_build_cli --run-dir <dir> --run-id <id> --mode shadow|build --charter <signed> --week 2026-W48 [--items N-M] [--tmv-root <root>] [--round N]');
@@ -39,7 +40,7 @@ const io = {
   writeFile: () => {},
   readFile: () => { throw new Error('none'); },
 } as unknown as RoundRunnerIo;
-const params: RoundParams = { run_id: runId, runDir, from_week: week || '2026-W48', to_week: arg('to-week') ?? 'W49', start_date: arg('start-date') ?? '', tmvRoot };
+const params: RoundParams = { run_id: runId, runDir: traceDir, from_week: week || '2026-W48', to_week: arg('to-week') ?? 'W49', start_date: arg('start-date') ?? '', tmvRoot };
 void (async () => {
   const r = await runCharterBuild(io, st, params, runDir, charter, true, itemsRange);   // outsideLoop=true（循环外显式）
   console.log(JSON.stringify(r, null, 1));

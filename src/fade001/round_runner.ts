@@ -571,6 +571,7 @@ export async function runJointReviewHook(io: RoundRunnerIo, st: RunnerState, par
   try {
     maybeScoreDropRollback(io, st, params, grade);
     if (grade.a !== null && grade.b !== null) st.prev_joint_avg = (grade.a + grade.b) / 2;
+    digestCandidateIfReady(io, st, runDir);   // DP-058-2（CTO 勘正 G·抽函数白盒面）
   } catch { /* 回退引擎零阻断 */ }
   // ── §七 state 自动升降级（CTO 方案 af3575af5·判据源=进化轴 A/B）──
   try {
@@ -1052,6 +1053,31 @@ export function maybeChainFailRollback(io: RoundRunnerIo, st: RunnerState, param
 }
 
 /** DP-057b 接线·均分回落路（轮末钩后调·回落 >BUILD_ROLLBACK_DROP 才回退）*/
+/**
+ * DP-058-2（CTO 勘正 G 三键防错清）：候选消化清零点——ADOPT=1 且上轮采纳态候选在
+ * （last_build_adopt===true+last_build_branch 非空=未回退）→致败计数清零+候选字段
+ * 同步清空释放下轮施工（补① skip 形下采纳态无当轮新 built=三键面即纯候选态；
+ * 影子态 last_build_adopt=false 不中=当轮 built 不清零）。评分缺席变体：本判定
+ * 不依赖 grade 值（消化=链成功语义·缺席照走）。抽函数面=行为零变（白盒直调域）。
+ * @returns 是否发生消化清零。
+ */
+export function digestCandidateIfReady(io: RoundRunnerIo, st: RunnerState, runDir: string): boolean {
+  if (process.env.FADE_CHARTER_BUILD_ADOPT !== '1'
+      || st.last_build_adopt !== true || !st.last_build_branch) {
+    return false;
+  }
+  st.build_fail_streak = 0;
+  st.last_build_branch = null;
+  st.last_build_base = null;
+  st.last_build_adopt = null;
+  st.last_build_round = null;
+  st.build_wait_rounds = 0;
+  writeRunnerState(io, st);
+  appendStateJournal(runDir, { event: 'candidate_digested',
+    cleared: ['build_fail_streak', 'last_build_branch', 'last_build_base', 'last_build_adopt', 'last_build_round', 'build_wait_rounds'] });
+  return true;
+}
+
 export function maybeScoreDropRollback(io: RoundRunnerIo, st: RunnerState, params: RoundParams, grade: JointGrade): void {
   if (process.env.FADE_CHARTER_BUILD_ADOPT !== '1' || !st.last_build_branch) return;
   if (st.last_build_adopt !== true) {

@@ -940,10 +940,12 @@ const BUILD_FROZEN_PREFIXES = [
   'TriRMC/src/fade001/charter_fingerprint.ts', // 批门件
 ];
 // 施工代理工具白名单（CTO 复核修4·四约束执行面）：只读写工作树文件+git 三样+跑测试
+// 传形注（CTO 探针实锚）：项内禁空格——`python -m pytest` 经 cmd shell 拆断为 unknown option '-m'
+// → 前缀形 `Bash(python:*)`/`Bash(npx:*)` 覆盖
 const BUILD_ALLOWED_TOOLS = [
   'Read', 'Write', 'Edit', 'Glob', 'Grep',
   'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git status:*)',
-  'Bash(python -m pytest:*)', 'Bash(python -m unittest:*)', 'Bash(npx tsc:*)', 'Bash(npx tsx:*)',
+  'Bash(python:*)', 'Bash(npx:*)',
 ];
 // 施工代理 env 白名单（不透传守护进程 env·令牌类零透传）：系统面+显式工作树位
 const BUILD_ENV_ALLOW = ['PATH', 'SystemRoot', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA',
@@ -1049,8 +1051,15 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   }
   const buildable = scoped.filter((it) => typeof it[BUILD_TARGET_HINT_KEY] === 'string' && String(it[BUILD_TARGET_HINT_KEY]).trim());
   if (!buildable.length) return { action: 'skipped', reason: '任务书条目零 build_hint（无提示不猜·跳过）' };
+  // 河源运行目录路径→开发区工作树路径映射（过渡形：hint 全为 /srv/fleet 绝对路径·
+  // worktree=同构仓检出——代理在 worktree 内按映射路径可真改。根治=生成器出模板形+仓内相对 hint）
+  const wtPosix = wtPath.replace(/\\/g, '/');
+  const tmvPosix = String(params.tmvRoot ?? '').replace(/\\/g, '/');
+  const pathMap = (t: string) => t
+    .replace(/\/srv\/fleet\/TriCompany/g, wtPosix)
+    .replace(/\/srv\/fleet\/TriMetaverse/g, tmvPosix);
   const itemLines = buildable.map((it, i) =>
-    `${i + 1}. [${String(it.opinion_id ?? '?')}] ${String(it.title ?? '')}\n   目标提示(${BUILD_TARGET_HINT_KEY}): ${String(it[BUILD_TARGET_HINT_KEY])}\n   change: ${String(it.change ?? '')}\n   verify: ${String(it.verify ?? '')}\n   rollback: ${String(it.rollback ?? '')}`).join('\n');
+    `${i + 1}. [${String(it.opinion_id ?? '?')}] ${String(it.title ?? '')}\n   目标提示(${BUILD_TARGET_HINT_KEY}): ${pathMap(String(it[BUILD_TARGET_HINT_KEY]))}\n   change: ${pathMap(String(it.change ?? ''))}\n   verify: ${pathMap(String(it.verify ?? ''))}\n   rollback: ${pathMap(String(it.rollback ?? ''))}`).join('\n');
   const prompt = [
     '你是 fade-001 施工代理（DP-057b·隔离工作树无头会话）。逐条完成下列任务书条目的代码改动。',
     `硬约束四条：①路径白名单=${BUILD_PATH_WHITELIST.join('、')}（越界=整轮作废）②冻结清单零触=${BUILD_FROZEN_PREFIXES.join('、')}③体量上限 ≤${BUILD_MAX_FILES} 文件 · ${BUILD_MAX_LINES} 行④只提交到当前分支（禁止 merge/push）。`,

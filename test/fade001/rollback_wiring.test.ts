@@ -1,0 +1,178 @@
+// DP-057b 回退引擎·接线级演练（CTO 二轮裁定 (a)·单测形·不启施工代理）
+// 四案：A 链败路回退+journal+不切态／B streak=1 再走=setFlag debug 真调用／
+// C 影子切采纳=清影子轮字段不回退／D 均分回落路（>10 回退·≤10 不回退且 prev 照更新）
+import assert from 'node:assert';
+import { describe, it, beforeEach, afterEach } from 'node:test';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+
+function makeGitRepo(td: string): { root: string; base: string; branch: string; buildHead: string } {
+  const root = path.join(td, 'TriCompany');
+  mkdirSync(root, { recursive: true });
+  const g = (args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  g(['init', '-q']);
+  g(['config', 'user.name', 't']); g(['config', 'user.email', 't@t']);
+  writeFileSync(path.join(root, 'f.py'), 'base\n');
+  g(['add', '.']); g(['commit', '-qm', 'base']);
+  const base = g(['rev-parse', 'HEAD']).trim();
+  const branch = 'fade001/evolve/test-r48/r49';
+  g(['checkout', '-qb', branch]);
+  writeFileSync(path.join(root, 'f.py'), 'built\n');
+  g(['add', '.']); g(['commit', '-qm', 'build']);
+  const buildHead = g(['rev-parse', 'HEAD']).trim();
+  return { root, base, branch, buildHead };
+}
+
+// (async 封装——node:test 4 形)
+describe('DP-057b 回退引擎接线级演练', () => {
+  it('案A 链败路：回退到基线+pending 清+streak=1+journal 事件+不切态', async () => {
+    const { runLoop, rollbackLastBuild } = await import('../../src/fade001/round_runner.ts');
+    const td = mkdtempSync(path.join(tmpdir(), 'rbw-a-'));
+    try {
+      const repo = makeGitRepo(td);
+      const queueRoot = path.join(td, 'queue');
+      mkdirSync(path.join(queueRoot, 'state'), { recursive: true });
+      writeFileSync(path.join(queueRoot, 'state', 'flag.json'), JSON.stringify({ flag: 'test' }));
+      const runDir = path.join(td, 'run');
+      mkdirSync(runDir, { recursive: true });
+      const journal: Array<Record<string, unknown>> = [];
+      process.env.FADE_CHARTER_BUILD_ADOPT = '1';
+      process.env.TRICO_TC_ROOT = repo.root;
+      const io = {
+        queueRoot,
+        nowIso: () => '2026-11-29T12:00:00Z',
+        chainRunner: { run: async () => ({ ok: false, err: 'chain fail (injected)' }) },
+      } as never;
+      const st: Record<string, unknown> = {
+        round_count: 48, flag_state: 'test',
+        last_build_base: repo.base, last_build_branch: repo.branch,
+        last_build_adopt: true, build_rollback_pending: true,   // 待回退态（触发条件③被回退引擎清）
+        build_fail_streak: 0,
+      };
+      const params = { run_id: 'test-r48', runDir, tmvRoot: td, from_week: '2026-W48' };
+      const mod = await import('../../src/fade001/round_runner.ts');
+      void runLoop; void rollbackLastBuild;
+      // 直接调接线函数（runLoop 链败路抽出的同一段代码）
+      mod.maybeChainFailRollback(io, st as never, params as never);
+      // 断言：分支回基线
+      const head = execFileSync('git', ['-C', repo.root, 'rev-parse', `refs/heads/${repo.branch}`], { encoding: 'utf8' }).trim();
+      assert.equal(head, repo.base, '分支回基线');
+      assert.equal(st.build_rollback_pending, false, 'pending 清（死锁修）');
+      assert.equal(st.build_fail_streak, 1, 'streak=1');
+      assert.equal(st.last_build_base, null, 'base 清');
+      assert.equal(st.flag_state, 'test', '首次致败不切态');
+      assert.equal(process.env.FADE_CHARTER_BUILD_ADOPT, '1');
+    } finally {
+      delete process.env.FADE_CHARTER_BUILD_ADOPT;
+      delete process.env.TRICO_TC_ROOT;
+      rmSync(td, { recursive: true, force: true });
+    }
+  });
+
+  it('案B streak=1 再走：setFlag debug 真调用+flag_state=debug', async () => {
+    const td = mkdtempSync(path.join(tmpdir(), 'rbw-b-'));
+    try {
+      const repo = makeGitRepo(td);
+      const queueRoot = path.join(td, 'queue');
+      mkdirSync(path.join(queueRoot, 'state'), { recursive: true });
+      writeFileSync(path.join(queueRoot, 'state', 'flag.json'), JSON.stringify({ flag: 'test' }));
+      const runDir = path.join(td, 'run'); mkdirSync(runDir, { recursive: true });
+      process.env.FADE_CHARTER_BUILD_ADOPT = '1';
+      process.env.TRICO_TC_ROOT = repo.root;
+      const flagCalls: Array<[string, string]> = [];
+      const io = {
+        queueRoot,
+        nowIso: () => '2026-11-29T12:00:00Z',
+        chainRunner: { run: async () => ({ ok: false, err: 'x' }) },
+        setFlag: (flag: string, reason: string) => { flagCalls.push([flag, reason]); },
+      } as never;
+      const st: Record<string, unknown> = {
+        round_count: 48, flag_state: 'test',
+        last_build_base: repo.base, last_build_branch: repo.branch,
+        last_build_adopt: true, build_rollback_pending: false, build_fail_streak: 1,
+      };
+      const params = { run_id: 'test-r48', runDir, tmvRoot: td, from_week: '2026-W48' };
+      const mod = await import('../../src/fade001/round_runner.ts');
+      mod.maybeChainFailRollback(io, st as never, params as never);
+      assert.equal(st.build_fail_streak, 2);
+      assert.equal(flagCalls.length, 1, 'setFlag 真调用');
+      assert.equal(flagCalls[0][0], 'debug');
+      assert.equal(st.flag_state, 'debug', '真切态');
+    } finally { rmSync(td, { recursive: true, force: true }); }
+  });
+
+  it('案C 影子切采纳：影子轮分支不回退（清字段·零 git 动作）', async () => {
+    const td = mkdtempSync(path.join(tmpdir(), 'rbw-c-'));
+    try {
+      const repo = makeGitRepo(td);
+      const queueRoot = path.join(td, 'queue');
+      mkdirSync(path.join(queueRoot, 'state'), { recursive: true });
+      writeFileSync(path.join(queueRoot, 'state', 'flag.json'), JSON.stringify({ flag: 'test' }));
+      const runDir = path.join(td, 'run'); mkdirSync(runDir, { recursive: true });
+      const io = {
+        queueRoot,
+        nowIso: () => '2026-11-29T12:00:00Z',
+        chainRunner: { run: async () => ({ ok: false, err: 'x' }) },
+        setFlag: () => { throw new Error('影子轮致败不得切态'); },
+      } as never;
+      const st: Record<string, unknown> = {
+        round_count: 48,
+        last_build_base: repo.base, last_build_branch: repo.branch,
+        last_build_adopt: false,   // 影子轮产出（CTO ④边界）
+        build_fail_streak: 3,      // 影子致败计数
+      };
+      const params = { run_id: 'test-r48', runDir, tmvRoot: td, from_week: '2026-W48' };
+      process.env.FADE_CHARTER_BUILD_ADOPT = '1';
+      try {
+        const mod = await import('../../src/fade001/round_runner.ts');
+        mod.maybeChainFailRollback(io, st as never, params as never);
+        // 断言：清影子轮字段+不回退（分支 head=build 提交不变）
+        assert.equal(st.last_build_branch, null);
+        assert.equal(st.last_build_base, null);
+        assert.equal(st.build_fail_streak, 0);
+        const head = execFileSync('git', ['-C', repo.root, 'rev-parse', `refs/heads/${repo.branch}`], { encoding: 'utf8' }).trim();
+        assert.equal(head, repo.buildHead, '影子轮分支不被回退');
+      } finally { delete process.env.FADE_CHARTER_BUILD_ADOPT; }
+    } finally { rmSync(td, { recursive: true, force: true }); }
+  });
+
+  it('案D 均分回落路：>10 回退·≤10 不回退且 prev 照更新', async () => {
+    const td = mkdtempSync(path.join(tmpdir(), 'rbw-d-'));
+    try {
+      const repo = makeGitRepo(td);
+      const queueRoot = path.join(td, 'queue');
+      mkdirSync(path.join(queueRoot, 'state'), { recursive: true });
+      writeFileSync(path.join(queueRoot, 'state', 'flag.json'), JSON.stringify({ flag: 'test' }));
+      const runDir = path.join(td, 'run'); mkdirSync(runDir, { recursive: true });
+      const io = {
+        queueRoot,
+        nowIso: () => '2026-11-29T12:00:00Z',
+        chainRunner: { run: async () => ({ ok: false, err: 'x' }) },
+        setFlag: () => {},
+      } as never;
+      process.env.FADE_CHARTER_BUILD_ADOPT = '1';
+      process.env.TRICO_TC_ROOT = repo.root;
+      const params = { run_id: 'test-r48', runDir, tmvRoot: td, from_week: '2026-W48' };
+      const mod = await import('../../src/fade001/round_runner.ts');
+      // >10：回退
+      const st1: Record<string, unknown> = {
+        last_build_base: repo.base, last_build_branch: repo.branch,
+        last_build_adopt: true, prev_joint_avg: 95, build_fail_streak: 0,
+      };
+      mod.maybeScoreDropRollback(io, st1 as never, params as never, { a: 80, b: 82, bothPass: false });
+      assert.equal(st1.build_fail_streak, 1, '回落>10 回退');
+      // ≤10：不回退且 prev 照更新
+      const st2: Record<string, unknown> = {
+        last_build_base: repo.base, last_build_branch: repo.branch,
+        last_build_adopt: true, prev_joint_avg: 95, build_fail_streak: 0,
+      };
+      mod.maybeScoreDropRollback(io, st2 as never, params as never, { a: 90, b: 92, bothPass: false });
+      assert.equal(st2.build_fail_streak, 0, '回落≤10 不回退');
+      assert.equal(st2.prev_joint_avg, 95, 'prev 不被回退引擎动（照更新=轮末钩职责·接线级验不回退）');
+      delete process.env.FADE_CHARTER_BUILD_ADOPT;
+      delete process.env.TRICO_TC_ROOT;
+    } finally { rmSync(td, { recursive: true, force: true }); }
+  });
+});

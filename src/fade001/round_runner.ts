@@ -378,15 +378,7 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
     const run = await io.chainRunner.run(params, resumeStage);   // 十段链+Skill 段程序化 spawn（节 4 接装）
     if (!run.ok) {                                               // 款三纪律：段报错停 fail-closed
       st.fail_streak = (st.fail_streak ?? 0) + 1;
-      // DP-057b 回退引擎（采纳态·链败路）：有施工分支=回退一代+致败计数（连续两次停施工步）
-      if (process.env.FADE_CHARTER_BUILD_ADOPT === '1' && st.last_build_branch) {
-        const _tcBase = process.env.TRICO_TC_ROOT ?? '';
-        if (_tcBase) {
-          const rb = rollbackLastBuild(io, st, _tcBase);
-          appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback', trigger: 'chain_fail', streak: rb.streak, stop: rb.stopBuild, detail: rb.detail });
-          console.error(`[fade001:build-rollback] ${rb.detail}`);
-        }
-      }
+      maybeChainFailRollback(io, st, params);
       writeRunnerState(io, st);
       return { exit: { kind: 'failed', detail: `run failed: ${run.err ?? 'unknown'}` }, rounds_run: rounds, rounds_started: roundsStarted, final_state: st };
     }
@@ -573,22 +565,9 @@ export async function runJointReviewHook(io: RoundRunnerIo, st: RunnerState, par
     console.error('[fade001:joint-review] joint-review.json unreadable（grade unknown·按未达标走 charter 链）: '
       + (e instanceof Error ? e.message : String(e)));
   }
-  // DP-057b 回退引擎（采纳态·均分回落路）：两对象均分较上轮回落 >BUILD_ROLLBACK_DROP=回退一代+计数
+  // DP-057b 回退引擎（采纳态·均分回落路）：回落 >10=回退一代+计数
   try {
-    if (process.env.FADE_CHARTER_BUILD_ADOPT === '1' && st.last_build_branch
-      && grade.a !== null && grade.b !== null) {
-      const curAvg = (grade.a + grade.b) / 2;
-      const prevAvg = st.prev_joint_avg ?? null;
-      if (isScoreDrop(prevAvg, curAvg)) {
-        const _tcBaseR = process.env.TRICO_TC_ROOT ?? '';
-        if (_tcBaseR) {
-          const rb = rollbackLastBuild(io, st, _tcBaseR);
-          appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback', trigger: 'score_drop',
-            prev_avg: prevAvg, cur_avg: curAvg, streak: rb.streak, stop: rb.stopBuild, detail: rb.detail });
-          console.error(`[fade001:build-rollback] ${rb.detail}（prev=${prevAvg} cur=${curAvg}）`);
-        }
-      }
-    }
+    maybeScoreDropRollback(io, st, params, grade);
     if (grade.a !== null && grade.b !== null) st.prev_joint_avg = (grade.a + grade.b) / 2;
   } catch { /* 回退引擎零阻断 */ }
   // ── §七 state 自动升降级（CTO 方案 af3575af5·判据源=进化轴 A/B）──
@@ -1043,6 +1022,37 @@ export function rollbackLastBuild(io: RoundRunnerIo, st: RunnerState, tcBase: st
   return { rolled: true, streak, stopBuild: stop, detail: `回退一代到基线 ${base.slice(0, 8)}·致败计数=${streak}${stop ? '·连续两次=已切debug' : ''}` };
 }
 
+/** DP-057b 接线·链败路（runLoop 链失败时调·采纳态+分支在+分支采纳态与当前一致才回退）*/
+export function maybeChainFailRollback(io: RoundRunnerIo, st: RunnerState, params: RoundParams): void {
+  if (process.env.FADE_CHARTER_BUILD_ADOPT !== '1' || !st.last_build_branch) return;
+  // CTO ④（影子/采纳边界）：分支产出时采纳态与当前不一致=影子轮致败不算采纳头上——清字段不回退
+  if (st.last_build_adopt !== true) {
+    appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback_skipped', reason: 'shadow-branch-under-new-adopt', cleared: ['last_build_branch', 'last_build_base', 'build_fail_streak'] });
+    st.last_build_branch = null; st.last_build_base = null; st.build_fail_streak = 0;
+    return;
+  }
+  const tcBase = process.env.TRICO_TC_ROOT ?? '';
+  if (!tcBase) return;
+  const rb = rollbackLastBuild(io, st, tcBase);
+  appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback', trigger: 'chain_fail', streak: rb.streak, stop: rb.stopBuild, detail: rb.detail });
+  console.error(`[fade001:build-rollback] ${rb.detail}`);
+}
+
+/** DP-057b 接线·均分回落路（轮末钩后调·回落 >BUILD_ROLLBACK_DROP 才回退）*/
+export function maybeScoreDropRollback(io: RoundRunnerIo, st: RunnerState, params: RoundParams, grade: JointGrade): void {
+  if (process.env.FADE_CHARTER_BUILD_ADOPT !== '1' || !st.last_build_branch) return;
+  if (st.last_build_adopt !== true) { st.last_build_branch = null; st.last_build_base = null; st.build_fail_streak = 0; return; }
+  if (grade.a === null || grade.b === null) return;
+  const curAvg = (grade.a + grade.b) / 2;
+  const prevAvg = st.prev_joint_avg ?? null;
+  if (!isScoreDrop(prevAvg, curAvg)) return;
+  const tcBase = process.env.TRICO_TC_ROOT ?? '';
+  if (!tcBase) return;
+  const rb = rollbackLastBuild(io, st, tcBase);
+  appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback', trigger: 'score_drop', prev_avg: prevAvg, cur_avg: curAvg, streak: rb.streak, stop: rb.stopBuild, detail: rb.detail });
+  console.error(`[fade001:build-rollback] ${rb.detail}（prev=${prevAvg} cur=${curAvg}）`);
+}
+
 /** 均分回落判定（联审两对象均分·与上一轮比较）：回落 >BUILD_ROLLBACK_DROP =真 */
 export function isScoreDrop(prevAvg: number | null, curAvg: number | null): boolean {
   if (prevAvg === null || curAvg === null) return false;
@@ -1193,6 +1203,7 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
           em.build_report_ref = path.join(wtPath, 'build-report.json');
           st.last_build_base = baseCommit;   // 复核修2：施工前基线记入 state（回退引擎从这里取）
           st.last_build_branch = branch;
+          st.last_build_adopt = adopt;       // CTO ④：记分支产出时采纳态（回退门控比对用）
         }
         writeFileSync(emPath, JSON.stringify(em, null, 1) + '\n', 'utf8');
       }

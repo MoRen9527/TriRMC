@@ -827,24 +827,47 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
         writeFileSync(emPath, JSON.stringify(emDoc, null, 1) + '\n', 'utf8');
       }
     } catch { /* 清单补写零阻断（fail-open·链尾 merge 形兜底） */ }
-    // ── 签批通路·段一（CTO 定形卷 87d78f1b3 §3·~30 行形）：落暂存/提交/推送——
-    // 失败只留痕不阻轮（生成主流程照旧）；暂存位=TriCompany 仓 charter-staging/（§2 裁①）；
-    // 来源断言=暂存件 source_assertion 指运行目录原件；以运行账号 commit+push 裸仓（部署后活）。
+    // ── 签批通路·段一（CTO 定形卷 87d78f1b3 §3·复核修9 落在批门之前+成束形+本仓 tmvRoot 形）：
+    // 生成、写件、**落暂存成束**（任务书连同来源件同束·断言全部束内仓内相对路径·原件只进溯源字段）、
+    // 记待批——批门只在消费处判（挂载步/施工步·两处已加）。失败只留痕不阻轮。
     try {
       const week = String(params.fromWeek ?? '');
       const runId = String(params.run_id ?? 'unknown');
-      const _tcRoot1 = path.dirname(path.dirname(process.env.TRICO_COGNITION_DIR
-        ?? '/srv/fleet/TriCompany/runtime/cognition'));
-      const stageDir = path.join(_tcRoot1, 'docs', 'workflow', 'operating-records', week, 'charter-staging');
-      mkdirSync(stageDir, { recursive: true });
-      const stageFile = path.join(stageDir, `${runId}__${path.basename(charterPath)}`);
-      const stageDoc = { ...(JSON.parse(readFileSync(charterPath, 'utf8')) as Record<string, unknown>),
-        source_assertion: { origin_run_dir: runDir, origin_file: path.basename(charterPath), staged_at: io.nowIso() } };
-      writeFileSync(stageFile, JSON.stringify(stageDoc, null, 2) + '\n', 'utf8');
-      const g1 = spawnSync('git', ['-C', _tcRoot1, 'add', path.relative(_tcRoot1, stageFile)], { encoding: 'utf8', timeout: 30_000 });
-      const c1 = spawnSync('git', ['-C', _tcRoot1, '-c', 'user.name=fleet-runner', '-c', 'user.email=fleet@r-hy', 'commit', '-m', `chore(charter-staging): ${runId} 待批任务书落暂存（签批通路段一）`], { encoding: 'utf8', timeout: 30_000 });
-      const p1 = spawnSync('git', ['-C', _tcRoot1, 'push', 'origin', 'dev'], { encoding: 'utf8', timeout: 120_000 });
-      console.error(`[fade001:charter-staging] staged=${stageFile} add_rc=${g1.status} commit_rc=${c1.status} push_rc=${p1.status}`);
+      const tmvRootS = String(params.tmvRoot ?? '');
+      if (tmvRootS) {
+        // 修9：暂存仓=本仓（TMV·当周目录——挂载步已用的同仓根参数），非 TriCompany
+        const stageDir = path.join(tmvRootS, 'docs', 'workflow', 'operating-records', week, 'charter-staging', runId);
+        mkdirSync(stageDir, { recursive: true });
+        // 成束：任务书 + 来源件（同束·断言写束内仓内相对路径；原件只进溯源字段〔CTO 修1〕）
+        const srcDir = path.join(stageDir, 'sources');
+        mkdirSync(srcDir, { recursive: true });
+        const stageFile = path.join(stageDir, `charter-${io.nowIso().replace(/[-:.]/g, '')}.json`);
+        const baseDoc = JSON.parse(readFileSync(charterPath, 'utf8')) as Record<string, unknown>;
+        const stageDoc: Record<string, unknown> = { ...baseDoc,
+          source_assertion: {
+            charter: path.relative(tmvRootS, stageFile).replace(/\\/g, '/'),
+            sources_dir: path.relative(tmvRootS, srcDir).replace(/\\/g, '/'),
+            origin_trace: { run_dir: runDir, origin_file: path.basename(charterPath) },   // 原件只作溯源信息
+            staged_at: io.nowIso(),
+          } };
+        writeFileSync(stageFile, JSON.stringify(stageDoc, null, 2) + '\n', 'utf8');
+        // 来源件入库（计划/收尾/清单三件=签批侧 C5/C6 可核素材）
+        for (const fn of ['plan.json', 'close.json', 'execution-manifest.json']) {
+          const fp2 = path.join(runDir, fn);
+          if (existsSync(fp2)) copyFileSync(fp2, path.join(srcDir, fn));
+        }
+        const rel = (p: string) => path.relative(tmvRootS, p).replace(/\\/g, '/');
+        // 修9：先拉取再推（推被拒=拒形）+推不出=「暂存未送达」明确记（下轮重试）
+        const pull = spawnSync('git', ['-C', tmvRootS, 'pull', '--ff-only', 'origin', 'dev'], { encoding: 'utf8', timeout: 120_000 });
+        const g1 = spawnSync('git', ['-C', tmvRootS, 'add', rel(stageFile), rel(srcDir)], { encoding: 'utf8', timeout: 30_000 });
+        const c1 = spawnSync('git', ['-C', tmvRootS, '-c', 'user.name=fleet-runner', '-c', 'user.email=fleet@r-hy', 'commit', '-m', `chore(charter-staging): ${runId} 待批任务书成束落暂存（签批通路段一）`], { encoding: 'utf8', timeout: 30_000 });
+        const p1 = spawnSync('git', ['-C', tmvRootS, 'push', 'origin', 'dev'], { encoding: 'utf8', timeout: 120_000 });
+        const delivered = p1.status === 0;
+        st.charter_staging_delivered = delivered;   // 「暂存未送达」显式态（下轮重试消费面）
+        console.error(`[fade001:charter-staging] bundle=${stageFile} pull_rc=${pull.status} add_rc=${g1.status} commit_rc=${c1.status} push_rc=${p1.status} delivered=${delivered}`);
+      } else {
+        console.error('[fade001:charter-staging] tmvRoot missing（束位未知·留痕不阻轮）');
+      }
     } catch (e) {
       console.error(`[fade001:charter-staging] stage/commit/push failed（留痕不阻轮）: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -907,13 +930,25 @@ const BUILD_PATH_WHITELIST = [
   'TriCompany/docs/standard-templates/',
 ];
 const BUILD_FROZEN_PREFIXES = [
-  'TriCompany/runtime/cognition/preflight',   // 预检裁决门
-  'TriCompany/runtime/cognition/d47',         // D-47 闸
-  'TriCompany/runtime/cognition/d100',        // D-100 闸
-  'TriCompany/runtime/cognition/d101',        // D-101 闸
-  'TriRMC/src/fade001/round_runner.ts',       // 运行器本体（runLoop 骨架）
-  'TriRMC/src/fade001/charter_fingerprint.ts',// 批门件
+  // CTO 复核修8（真实路径列全）：三道闸在 scripts/ops/gate+挂载门+签批命令+链启动器+运行器本体+批门件
+  'TriCompany/scripts/ops/gate/',              // 三道闸（d47/d100/d101·真实路径）
+  'TriCompany/runtime/cognition/tree_mount_gate.py',   // 挂载门
+  'TriCompany/runtime/cognition/charter_sign.py',      // 签批命令
+  'TriCompany/runtime/cognition/chain_runner.py',      // 链启动器
+  'TriCompany/runtime/cognition/preflight.py',         // 预检裁决门
+  'TriRMC/src/fade001/round_runner.ts',        // 运行器本体（runLoop 骨架）
+  'TriRMC/src/fade001/charter_fingerprint.ts', // 批门件
 ];
+// 施工代理工具白名单（CTO 复核修4·四约束执行面）：只读写工作树文件+git 三样+跑测试
+const BUILD_ALLOWED_TOOLS = [
+  'Read', 'Write', 'Edit', 'Glob', 'Grep',
+  'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git status:*)',
+  'Bash(python -m pytest:*)', 'Bash(python -m unittest:*)', 'Bash(npx tsc:*)', 'Bash(npx tsx:*)',
+];
+// 施工代理 env 白名单（不透传守护进程 env·令牌类零透传）：系统面+显式工作树位
+const BUILD_ENV_ALLOW = ['PATH', 'SystemRoot', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA',
+  'POWERSHELL_UPDATECHECK', 'LANG', 'LC_ALL', 'PYTHONIOENCODING',
+  'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'];
 
 export interface BuildStepResult {
   action: 'built' | 'skipped' | 'guard-rejected';
@@ -926,12 +961,11 @@ export interface BuildStepResult {
 export function buildGuard(changedFiles: string[], lineDelta: number, tcRoot: Path): { ok: boolean; reason: string } {
   if (changedFiles.length > BUILD_MAX_FILES) return { ok: false, reason: `体量超限：${changedFiles.length} 文件 > ${BUILD_MAX_FILES}` };
   if (Math.abs(lineDelta) > BUILD_MAX_LINES) return { ok: false, reason: `体量超限：${Math.abs(lineDelta)} 行 > ${BUILD_MAX_LINES}` };
-  const rel = (f: string) => f.replace(/\\/g, '/').replace(/^(TriCompany|TriRMC)\//, (m) => m);
-  const rootStr = String(tcRoot).replace(/\\/g, '/');
+  // 修6：路径归一（反斜杠→斜杠+去 ./ 前缀——相对形 startsWith 失配修）
   for (const f of changedFiles) {
-    const norm = f.replace(/\\/g, '/');
+    const norm = f.replace(/\\/g, '/').replace(/^\.\//, '');
     const inWl = BUILD_PATH_WHITELIST.some((p) => norm.startsWith(p)) ||
-      BUILD_PATH_WHITELIST.some((p) => norm.includes(p.replace(/^TriCompany\//, '')) && norm.startsWith('TriCompany'));
+      BUILD_PATH_WHITELIST.some((p) => norm.includes(p.replace(/^TriCompany\//, '')) && (norm.startsWith('TriCompany') || norm.startsWith('./TriCompany')));
     if (!inWl) return { ok: false, reason: `路径越白名单：${norm}` };
     if (BUILD_FROZEN_PREFIXES.some((p) => norm === p || norm.startsWith(p))) return { ok: false, reason: `碰冻结清单：${norm}（整轮施工作废）` };
   }
@@ -939,40 +973,50 @@ export function buildGuard(changedFiles: string[], lineDelta: number, tcRoot: Pa
 }
 
 /** DP-057b 主步：链外独立施工步（触发三条件→隔离施工→守卫→留痕三态落运行目录） */
-export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params: RoundParams, runDir: string): Promise<BuildStepResult> {
+export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params: RoundParams, runDir: string, charterOverride?: string): Promise<BuildStepResult> {
   const flag = readFlag(io).flag;
-  const charterRef = st.pending_charter_ref;
-  let gatePass = false;
-  try {
-    if (charterRef && existsSync(charterRef)) {
-      gatePass = charterGateCheck(readFileSync(charterRef)).code === 'PASS';
-    }
-  } catch { gatePass = false; }
-  // 触发三条件（裁决附加：步结果三态逐轮落运行目录）
-  if (flag !== 'test') return { action: 'skipped', reason: `flag=${flag}（非 test 不接·debug 走挂树通道）` };
-  if (!charterRef || !existsSync(charterRef) || !gatePass) return { action: 'skipped', reason: '本轮无批门 PASS 任务书' };
-  if (st.build_rollback_pending) return { action: 'skipped', reason: '上轮施工待回退（回退未消化·不叠新施工）' };
-  if ((st.build_fail_streak ?? 0) >= 2) return { action: 'skipped', reason: '连续两次施工致败——施工步停·转 debug 候 CEO' };
-  const runId = String(params.run_id ?? `r${st.round_count ?? 0}`);
-  const round = st.round_count ?? 0;
-  const branch = `fade001/evolve/${runId}/r${round + 1}`;
-  const adopt = process.env.FADE_CHARTER_BUILD_ADOPT === '1';
-  const tcRoot = path.resolve(String(path.dirname(process.argv[1] ?? '')) && process.env.TRICO_TC_ROOT || '', '');
-  void tcRoot;
-  // 工作树：主检出 sibling 隔离 worktree（TriCompany 仓·第一期施工面=链认知代码）
+  // 复核修2：消费对象=**签过的暂存件**（charterOverride 显式或按运行号到暂存束取签过件·先拉取再过门）
+  // ——运行目录里那份是未签件（生成形），不能作施工输入。
   const tcCand = process.env.TRICO_TC_ROOT || '';
   const tcBase = tcCand && existsSync(tcCand) ? tcCand : '';
   if (!tcBase) return { action: 'skipped', reason: 'TRICO_TC_ROOT 未设（施工基座未知·不猜）' };
-  const wtPath = path.join(path.dirname(tcBase), `fade001-evolve-wt-${runId}-r${round + 1}`);
-  try {
-    spawnSync('git', ['-C', tcBase, 'worktree', 'add', wtPath, '-b', branch], { encoding: 'utf8', timeout: 60_000 });
-  } catch (e) {
-    return { action: 'skipped', reason: `worktree 建立失败: ${e instanceof Error ? e.message : String(e)}` };
+  let charterRef = charterOverride || '';
+  if (!charterRef) {
+    // 循环内：按运行号到暂存束取签过件（先拉取——签批发生在开发区仓·拉回才见得到）
+    const week = String(params.fromWeek ?? '');
+    const stageDir = path.join(tcBase, 'docs', 'workflow', 'operating-records', week, 'charter-staging', String(params.run_id ?? ''));
+    try {
+      spawnSync('git', ['-C', tcBase, 'pull', '--ff-only', 'origin', 'dev'], { encoding: 'utf8', timeout: 120_000 });
+    } catch { /* 拉取失败不阻（束缺席→skip 留痕） */ }
+    if (existsSync(stageDir)) {
+      const cands = readdirSync(stageDir).filter((f) => /^charter-.*\.json$/.test(f)).sort();
+      if (cands.length) charterRef = path.join(stageDir, cands[cands.length - 1]);
+    }
   }
+  if (!charterRef || !existsSync(charterRef)) return { action: 'skipped', reason: '暂存束无签过任务书（生成件不进施工·段一/段二通路未通）' };
+  let gatePass = false;
+  try {
+    gatePass = charterGateCheck(readFileSync(charterRef)).code === 'PASS';
+  } catch { gatePass = false; }
+  // 触发三条件（裁决附加：步结果三态逐轮落运行目录）+复核修3（采纳开关=拒绝·回退引擎后批）
+  if (flag !== 'test') return { action: 'skipped', reason: `flag=${flag}（非 test 不接·debug 走挂树通道）` };
+  if (!gatePass) return { action: 'skipped', reason: `任务书未过批门（${charterRef}）` };
+  if (st.build_rollback_pending) return { action: 'skipped', reason: '上轮施工待回退（回退未消化·不叠新施工）' };
+  if ((st.build_fail_streak ?? 0) >= 2) return { action: 'skipped', reason: '连续两次施工致败——施工步停·转 debug 候 CEO' };
+  const adopt = process.env.FADE_CHARTER_BUILD_ADOPT === '1';
+  if (adopt) return { action: 'skipped', reason: '采纳未接线（回退引擎后批·FADE_CHARTER_BUILD_ADOPT 暂拒——CTO 复核修3 二选一取拒绝形）' };
+  const runId = String(params.run_id ?? `r${st.round_count ?? 0}`);
+  const round = st.round_count ?? 0;
+  const branch = `fade001/evolve/${runId}/r${round + 1}`;
+  // 工作树：主检出 sibling 隔离 worktree（TriCompany 仓·第一期施工面=链认知代码）
+  const wtPath = path.join(path.dirname(tcBase), `fade001-evolve-wt-${runId}-r${round + 1}`);
+  const wtAdd = spawnSync('git', ['-C', tcBase, 'worktree', 'add', wtPath, '-b', branch], { encoding: 'utf8', timeout: 60_000 });
+  if (wtAdd.status !== 0) return { action: 'skipped', reason: `worktree 建立失败: ${(wtAdd.stderr || '').slice(-120)}` };
+  const baseCommit = (spawnSync('git', ['-C', wtPath, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 30_000 }).stdout || '').trim();
   // 任务书条目→施工指令（无提示条目=跳过不猜〔§3〕；文档/制度类不施工退文档线）
   let items: Array<Record<string, unknown>> = [];
   try {
-    const ch = JSON.parse(readFileSync(charterRef!, 'utf8')) as Record<string, unknown>;
+    const ch = JSON.parse(readFileSync(charterRef, 'utf8')) as Record<string, unknown>;
     items = Array.isArray(ch.items) ? (ch.items as Array<Record<string, unknown>>) : [];
   } catch { return { action: 'skipped', reason: '任务书解析失败（不猜）' }; }
   const buildable = items.filter((it) => typeof it[BUILD_TARGET_HINT_KEY] === 'string' && String(it[BUILD_TARGET_HINT_KEY]).trim());
@@ -987,25 +1031,35 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
     '完成后 git add -A && git commit -m "build: <run_id>"。',
     '任务书条目：', itemLines,
   ].join('\n');
-  const r = spawnSync('claude', ['-p', prompt, '--output-format', 'json', '--max-turns', '40'], {
-    cwd: wtPath, encoding: 'utf8', timeout: BUILD_TIMEOUT_MS,
-    env: { ...process.env, CLAUDECODE: '' } as NodeJS.ProcessEnv,
+  // 复核修4：施工代理权限约束（工具白名单+env 白名单——令牌类零透传·非守护进程完整环境）
+  const buildEnv: NodeJS.ProcessEnv = {};
+  for (const k of BUILD_ENV_ALLOW) if (process.env[k] !== undefined) buildEnv[k] = process.env[k];
+  buildEnv.CLAUDECODE = '';
+  const r = spawnSync('claude', ['-p', prompt, '--output-format', 'json', '--max-turns', '40',
+    '--allowedTools', BUILD_ALLOWED_TOOLS.join(',')], {
+    cwd: wtPath, encoding: 'utf8', timeout: BUILD_TIMEOUT_MS, env: buildEnv,
   });
-  // 守卫（第二道）：diff 路径+体量（§4）
-  const gDiff = spawnSync('git', ['-C', wtPath, 'diff', '--name-only', 'HEAD'], { encoding: 'utf8', timeout: 30_000 });
-  const committed = spawnSync('git', ['-C', wtPath, 'log', '--oneline', '-1'], { encoding: 'utf8', timeout: 30_000 });
+  // 守卫（第二道·复核修5/6/7）：基 commit=建树时 HEAD——diff base..HEAD 真算+提交号前进判（非 commit 词面）+shortstat 真行数
+  const headCommit = (spawnSync('git', ['-C', wtPath, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 30_000 }).stdout || '').trim();
+  const advanced = !!baseCommit && !!headCommit && baseCommit !== headCommit;   // 修5：提交号前进=真施工
+  const gDiff = spawnSync('git', ['-C', wtPath, 'diff', '--name-only', `${baseCommit}..${headCommit}`], { encoding: 'utf8', timeout: 30_000 });
+  const gStat = spawnSync('git', ['-C', wtPath, 'diff', '--shortstat', `${baseCommit}..${headCommit}`], { encoding: 'utf8', timeout: 30_000 });
   const changedFiles = (gDiff.stdout || '').split('\n').map((x) => x.trim()).filter(Boolean);
-  const guard = buildGuard(changedFiles, changedFiles.length ? BUILD_MAX_LINES : 0, path.dirname(wtPath));
-  const result: BuildStepResult = guard.ok && r.status === 0 && /build:/.test(committed.stdout || '')
-    ? { action: 'built', reason: `施工完成（${adopt ? '采纳态' : '影子态·不采纳'}）`, branch, build_report_ref: 'build-report.json' }
-    : { action: 'guard-rejected', reason: `施工未过守卫/未提交: ${guard.reason}` };
-  // 三态落运行目录（execution-manifest 补 build_report_ref+步结果）
+  const sm = (gStat.stdout || '').match(/(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?/);
+  const lineDelta = sm ? Number(sm[2] ?? 0) + Number(sm[3] ?? 0) : 0;   // 修7：真行数（+/-合计）
+  const guard = buildGuard(changedFiles, lineDelta, path.dirname(wtPath));
+  const reportOk = existsSync(path.join(wtPath, 'build-report.json'));
+  const result: BuildStepResult = guard.ok && advanced && r.status === 0 && reportOk
+    ? { action: 'built', reason: `施工完成（影子态·不采纳——基 ${baseCommit.slice(0, 8)}→${headCommit.slice(0, 8)}·${changedFiles.length} 文件 ${lineDelta} 行）`, branch, build_report_ref: 'build-report.json' }
+    : { action: 'guard-rejected', reason: `施工未过守卫: ${guard.reason}${advanced ? '' : '（提交号未前进=未真施工）'}${reportOk ? '' : '（build-report.json 缺）'} rc=${r.status}` };
+  // 三态落运行目录（execution-manifest 补 build_report_ref+步结果+守卫读数）
   try {
     if (existsSync(runDir)) {
       const emPath = path.join(runDir, 'execution-manifest.json');
       if (existsSync(emPath)) {
         const em = JSON.parse(readFileSync(emPath, 'utf8')) as Record<string, unknown>;
-        em.build_step = { round, action: result.action, reason: result.reason, branch: result.branch ?? null, adopt };
+        em.build_step = { round, action: result.action, reason: result.reason, branch: result.branch ?? null,
+          base_commit: baseCommit || null, head_commit: headCommit || null, changed_files: changedFiles, line_delta: lineDelta, adopt };
         if (result.action === 'built') em.build_report_ref = path.join(wtPath, 'build-report.json');
         writeFileSync(emPath, JSON.stringify(em, null, 1) + '\n', 'utf8');
       }

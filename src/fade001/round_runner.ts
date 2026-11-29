@@ -948,7 +948,12 @@ const BUILD_ALLOWED_TOOLS = [
 // 施工代理 env 白名单（不透传守护进程 env·令牌类零透传）：系统面+显式工作树位
 const BUILD_ENV_ALLOW = ['PATH', 'SystemRoot', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA',
   'POWERSHELL_UPDATECHECK', 'LANG', 'LC_ALL', 'PYTHONIOENCODING',
-  'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'];
+  'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL',
+  // 施工代理运行必需（无则 rc=1 即退实锚）：LLM 供给面（base/key/model 名）——
+  // 令牌与运行器同源·完全零令牌透传=代理无法跑（如实申报 CTO·零令牌形另议）
+  'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL',
+  'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL'];
 
 export interface BuildStepResult {
   action: 'built' | 'skipped' | 'guard-rejected';
@@ -1052,9 +1057,16 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   const buildEnv: NodeJS.ProcessEnv = {};
   for (const k of BUILD_ENV_ALLOW) if (process.env[k] !== undefined) buildEnv[k] = process.env[k];
   buildEnv.CLAUDECODE = '';
-  const r = spawnSync('claude', ['-p', prompt, '--output-format', 'json', '--max-turns', '40',
-    '--allowedTools', BUILD_ALLOWED_TOOLS.join(',')], {
+  // Windows 下 claude=claude.cmd（spawnSync 裸名对 .cmd ENOENT 实锚修·shell 解析）
+  const claudeExe = process.platform === 'win32' ? 'claude.cmd' : 'claude';
+  // 长提示经 **stdin** 喂（-p 无提示参=读 stdin）——巨长多行 CJK 提示过 cmd shell argv 会断裂（实锚）
+  const r = spawnSync(claudeExe, ['-p', '--output-format', 'json', '--max-turns', '40',
+    '--allowedTools', BUILD_ALLOWED_TOOLS.join(','),
+    // 无头会话工具放行（隔离 worktree+白名单双约束下·无头无交互审批面——CTO run-v3 同形）
+    '--dangerously-skip-permissions'], {
     cwd: wtPath, encoding: 'utf8', timeout: BUILD_TIMEOUT_MS, env: buildEnv,
+    input: prompt,
+    shell: process.platform === 'win32',
   });
   // 守卫（第二道·复核修5/6/7）：基 commit=建树时 HEAD——diff base..HEAD 真算+提交号前进判（非 commit 词面）+shortstat 真行数
   const headCommit = (spawnSync('git', ['-C', wtPath, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 30_000 }).stdout || '').trim();

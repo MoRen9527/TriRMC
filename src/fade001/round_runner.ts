@@ -183,6 +183,8 @@ export interface RunnerState {
   build_fail_streak?: number;              // 连续施工致败计数（回退不计入熔断轮次但要计数〔§4〕）
   build_rollback_pending?: boolean;        // 上轮施工待回退（未消化不叠新施工〔触发三条件③〕）
   last_build_branch?: string | null;       // 最近施工分支（回退一代定位锚）
+  last_build_round?: number | null;        // DP-058-1 补③：候选产出轮（审计锚·清零判定不比较〔CTO 补勘正二〕）
+  build_wait_rounds?: number | null;       // DP-058-1 补②（r7 形）：字段 retired=置 null 释放形（waiting 取消·CTO 02:28 改判）
   prev_joint_avg?: number | null;          // 上一轮联审两对象均分（回退引擎回落判定基准）
   // P4 批准权载体（CTO 卷 be7afadff §二·CEO 决议戊）：任务书派生链的审批挂载面
   pending_charter_ref?: string | null;     // 待批任务书引用（派生任务书生成后挂载）
@@ -569,6 +571,10 @@ export async function runJointReviewHook(io: RoundRunnerIo, st: RunnerState, par
   try {
     maybeScoreDropRollback(io, st, params, grade);
     if (grade.a !== null && grade.b !== null) st.prev_joint_avg = (grade.a + grade.b) / 2;
+    digestCandidateIfReady(io, st, runDir, {
+      gradeAbsent: grade.a === null && grade.b === null,   // 评分缺席实况（r7 journal 面）
+      // bsAction 不传=退用形（施工段 bs 作用域不可达清零点·round_count-1 补偿形照 CTO 锚）
+    });   // DP-058-2 r7 修形（释放/归零拆两件）
   } catch { /* 回退引擎零阻断 */ }
   // ── §七 state 自动升降级（CTO 方案 af3575af5·判据源=进化轴 A/B）──
   try {
@@ -989,6 +995,9 @@ export function rollbackLastBuild(io: RoundRunnerIo, st: RunnerState, tcBase: st
   const stop = streak >= 2;
   // 复核修1：回退动作完成（成功或失败）都清待回退标记——否则施工步触发条件③死锁
   st.build_rollback_pending = false;
+  // DP-058-1 补②锚（r7 形）：回退清候选→释放字段置 null（消化清零或回退清候选时归 0）
+  st.build_wait_rounds = null;
+  st.last_build_round = null;
   const base = st.last_build_base;
   if (!base) {
     st.last_build_branch = null;
@@ -1033,6 +1042,7 @@ export function maybeChainFailRollback(io: RoundRunnerIo, st: RunnerState, param
   if (st.last_build_adopt !== true) {
     appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback_skipped', reason: 'shadow-branch-under-new-adopt', cleared: ['last_build_branch', 'last_build_base', 'build_fail_streak'] });
     st.last_build_branch = null; st.last_build_base = null; st.build_fail_streak = 0;
+    st.build_wait_rounds = null; st.last_build_round = null;   // DP-058-1 补②锚（r7 形）：候选清→置 null
     return;
   }
   const tcBase = process.env.TRICO_TC_ROOT ?? '';
@@ -1046,12 +1056,60 @@ export function maybeChainFailRollback(io: RoundRunnerIo, st: RunnerState, param
 }
 
 /** DP-057b 接线·均分回落路（轮末钩后调·回落 >BUILD_ROLLBACK_DROP 才回退）*/
+/**
+ * DP-058-2 r7 修形（CTO 02:35:43 释放与归零拆两件事·CTO 自领 r5 之错承录）：
+ * 候选消化=无条件释放六字段（候选三键面中即释放——**不以 streak>0 为 digest 之门**
+ * ：从未致败的正常路径轮 N built→轮 N+1 往轮候选必释放·否则条 1 形同虚设回退引擎
+ * 守不到任何候选 streak 每轮洗掉 FUSE 永不触发）；**仅 streak>0 才归零**（journal
+ * streak_cleared=true+from=streak——streak=0 零归零动作 journal streak_cleared=false）。
+ * 往轮判定（CTO 02:28 必修①·3d6d8f8 漏实现）：bs.action !== 'built'（本轮未新建
+ * 候选=分支必为往轮）——bs 不可达清零点则退用 last_build_round < round_count - 1
+ * （round_count 在施工后自增·补偿形照 CTO 补勘正二）。评分缺席（02:28 改判取代
+ * 等待形）：过渡期照清·journal grade_absent 面载（r51 合入主干任务书必须加回评分
+ * 在位判——合入未评审候选=真风险）。
+ * @param opts.bsAction 施工步返回 action（可达时优先·不可达省略走退用形）
+ * @param opts.gradeAbsent 评分缺席实况（hook 调用点传 grade.a/b 双 null 形）
+ * @returns 是否发生消化释放。
+ */
+export function digestCandidateIfReady(
+  io: RoundRunnerIo,
+  st: RunnerState,
+  runDir: string,
+  opts: { bsAction?: string; gradeAbsent?: boolean } = {},
+): boolean {
+  if (process.env.FADE_CHARTER_BUILD_ADOPT !== '1'
+      || st.last_build_adopt !== true || !st.last_build_branch) {
+    return false;
+  }
+  // 往轮判定（必修①）：bs 可达=bs.action !== 'built'；不可达=退用
+  // last_build_round < round_count - 1（自增补偿形）
+  if (opts.bsAction !== undefined) {
+    if (opts.bsAction === 'built') return false;   // 当轮 built=不释放无 journal
+  } else if (st.last_build_round !== null && st.last_build_round >= st.round_count - 1) {
+    return false;                                   // 退用形：当轮 built（round 记本轮）
+  }
+  const streak = st.build_fail_streak ?? 0;
+  const streakCleared = streak > 0;
+  st.last_build_branch = null;      // r7 形：无条件释放五字段置 null
+  st.last_build_base = null;
+  st.last_build_adopt = null;
+  st.last_build_round = null;
+  st.build_wait_rounds = null;
+  if (streakCleared) st.build_fail_streak = 0;   // 仅 streak>0 归零（释放与归零拆两件事）
+  writeRunnerState(io, st);
+  appendStateJournal(runDir, { event: 'candidate_digested',
+    grade_absent: opts.gradeAbsent === true, streak_cleared: streakCleared,
+    ...(streakCleared ? { from: streak } : {}) });
+  return true;
+}
+
 export function maybeScoreDropRollback(io: RoundRunnerIo, st: RunnerState, params: RoundParams, grade: JointGrade): void {
   if (process.env.FADE_CHARTER_BUILD_ADOPT !== '1' || !st.last_build_branch) return;
   if (st.last_build_adopt !== true) {
     // 软缺口③（CTO 修单）：与链败路对称——影子清也落 skipped 留痕
     appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback_skipped', reason: 'shadow-branch-under-new-adopt', cleared: ['last_build_branch', 'last_build_base', 'build_fail_streak'] });
     st.last_build_branch = null; st.last_build_base = null; st.build_fail_streak = 0;
+    st.build_wait_rounds = null; st.last_build_round = null;   // DP-058-1 补②锚（r7 形）：候选清→置 null
     return;
   }
   if (grade.a === null || grade.b === null) return;
@@ -1136,9 +1194,16 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   if (flag !== 'test' && !outsideLoop) return { action: 'skipped', reason: `flag=${flag}（非 test 不接·debug 走挂树通道）` };
   if (!gatePass) return { action: 'skipped', reason: `任务书未过批门（${charterRef}）` };
   if (st.build_rollback_pending) return { action: 'skipped', reason: '上轮施工待回退（回退未消化·不叠新施工）' };
-  if ((st.build_fail_streak ?? 0) >= 2) return { action: 'skipped', reason: '连续两次施工致败——施工步停·转 debug 候 CEO' };
   const adopt = process.env.FADE_CHARTER_BUILD_ADOPT === '1';
-  if (adopt) return { action: 'skipped', reason: '采纳未接线（回退引擎后批·FADE_CHARTER_BUILD_ADOPT 暂拒——CTO 复核修3 二选一取拒绝形）' };
+  // DP-058-1 补①（阻断级·CTO 勘正：回退判定之后·streak 判定之前）：仅采纳态加
+  // 上轮候选未消化不叠新施工道——影子态不加（每轮建新分支无害·不触发回退）。
+  if (adopt && st.last_build_branch) {
+    // r7 改判（02:28 取代等待形）：过渡期照清留痕零 waiting 面——评分缺席=消化面
+    // grade_absent 承载·补①道只记 skipped 事件（build_candidate_waiting 取消）
+    appendStateJournal(String(params.runDir ?? ''), { event: 'build_step_skipped', reason: 'candidate_undigested' });
+    return { action: 'skipped', reason: '上轮候选未消化·不叠新施工（采纳态）' };
+  }
+  if ((st.build_fail_streak ?? 0) >= 2) return { action: 'skipped', reason: '连续两次施工致败——施工步停·转 debug 候 CEO' };
   const runId = String(params.run_id ?? `r${st.round_count ?? 0}`);
   const round = st.round_count ?? 0;
   const branch = `fade001/evolve/${runId}/r${round + 1}`;
@@ -1219,6 +1284,7 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
           st.last_build_base = baseCommit;   // 复核修2：施工前基线记入 state（回退引擎从这里取）
           st.last_build_branch = branch;
           st.last_build_adopt = adopt;       // CTO ④：记分支产出时采纳态（回退门控比对用）
+          st.last_build_round = round;       // DP-058-1 补③：候选产出轮（审计锚·不分 adopt）
         }
         writeFileSync(emPath, JSON.stringify(em, null, 1) + '\n', 'utf8');
       }

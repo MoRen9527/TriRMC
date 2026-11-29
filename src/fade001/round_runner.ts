@@ -382,7 +382,7 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
       if (process.env.FADE_CHARTER_BUILD_ADOPT === '1' && st.last_build_branch) {
         const _tcBase = process.env.TRICO_TC_ROOT ?? '';
         if (_tcBase) {
-          const rb = rollbackLastBuild(st, _tcBase);
+          const rb = rollbackLastBuild(io, st, _tcBase);
           appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback', trigger: 'chain_fail', streak: rb.streak, stop: rb.stopBuild, detail: rb.detail });
           console.error(`[fade001:build-rollback] ${rb.detail}`);
         }
@@ -582,7 +582,7 @@ export async function runJointReviewHook(io: RoundRunnerIo, st: RunnerState, par
       if (isScoreDrop(prevAvg, curAvg)) {
         const _tcBaseR = process.env.TRICO_TC_ROOT ?? '';
         if (_tcBaseR) {
-          const rb = rollbackLastBuild(st, _tcBaseR);
+          const rb = rollbackLastBuild(io, st, _tcBaseR);
           appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback', trigger: 'score_drop',
             prev_avg: prevAvg, cur_avg: curAvg, streak: rb.streak, stop: rb.stopBuild, detail: rb.detail });
           console.error(`[fade001:build-rollback] ${rb.detail}（prev=${prevAvg} cur=${curAvg}）`);
@@ -992,37 +992,55 @@ export interface BuildStepResult {
   build_report_ref?: string;
 }
 
-// ── DP-057b 第二批：回退引擎（裁决 §4·采纳态硬前置·CTO 21:27 令可开）────────
+// ── DP-057b 第二批：回退引擎（裁决 §4·采纳态硬前置·CTO 21:27 令可开·21:31 复核三修落定）────
 // 触发（采纳态）：链失败 或 联审两对象均分较上一轮回落 >BUILD_ROLLBACK_DROP。
-// 动作：回退一代（分支重置到 base_commit）+ build_fail_streak 计数；连续 ≥2 =停施工步转 debug。
-// 回退不计入熔断轮次（§4）。
+// 动作：回退一代（分支重置到**施工前基线** st.last_build_base——非父提交猜形〔复核修2〕）
+// + build_fail_streak 计数（照实·含回退 git 动作失败形〔复核修3〕）+ 连续 ≥2=setFlag debug（真切态）。
+// 复核修1：回退完成（含失败形）清 build_rollback_pending——否则施工步触发条件③死锁。
+// 校验（复核修3）：update-ref/rev-parse 返回值必校验——失败 rolled=false+detail 写明·留痕看得见。
 const BUILD_ROLLBACK_DROP = 10;
 
 export interface RollbackResult { rolled: boolean; streak: number; stopBuild: boolean; detail: string }
 
-/** 回退一代：分支 HEAD 重置到 base_commit（施工前基线）·致败计数·连续两次致败判停。
- *  采纳态由 runLoop 链败/回落两路调用；影子态不触发（无 last_build_branch）。 */
-export function rollbackLastBuild(st: RunnerState, tcBase: string): RollbackResult {
+/** 回退一代：分支重置到施工前基线（st.last_build_base）·致败计数·连续两次致败=setFlag debug 真切态。
+ *  基线取不到=如实报「基线不明不回退」（不猜父提交〔复核修2〕）。 */
+export function rollbackLastBuild(io: RoundRunnerIo, st: RunnerState, tcBase: string): RollbackResult {
   st.build_fail_streak = (st.build_fail_streak ?? 0) + 1;
   const streak = st.build_fail_streak;
   const stop = streak >= 2;
-  if (stop) st.build_rollback_pending = false;   // 停施工步=待回退清（转 debug 候 CEO）
-  let reverted = '';
-  if (st.last_build_branch) {
-    try {
-      const r = spawnSync('git', ['-C', tcBase, 'branch', '--list', st.last_build_branch.replace(/^fade001\/evolve\//, 'fade001/evolve/'), '--format=%(objectname)'], { encoding: 'utf8', timeout: 30_000 });
-      void r;
-      // 回退一代=分支指回施工前基线（base_commit 由调用方经 st 传入——此处按分支 rebase 到父提交形）
-      const r2 = spawnSync('git', ['-C', tcBase, 'rev-parse', `${st.last_build_branch}^`], { encoding: 'utf8', timeout: 30_000 });
-      const parent = (r2.stdout || '').trim();
-      if (parent) {
-        spawnSync('git', ['-C', tcBase, 'update-ref', `refs/heads/${st.last_build_branch}`, parent], { encoding: 'utf8', timeout: 30_000 });
-        reverted = parent.slice(0, 8);
-      }
-    } catch { /* 回退失败留痕（调用方 stderr） */ }
+  // 复核修1：回退动作完成（成功或失败）都清待回退标记——否则施工步触发条件③死锁
+  st.build_rollback_pending = false;
+  const base = st.last_build_base;
+  if (!base) {
+    st.last_build_branch = null;
+    return { rolled: false, streak, stopBuild: stop,
+      detail: `基线不明不回退（last_build_base 缺）·致败计数=${streak}${stop ? '·连续两次=转debug' : ''}` };
   }
-  st.last_build_branch = null;
-  return { rolled: true, streak, stopBuild: stop, detail: `回退一代(${reverted})·致败计数=${streak}${stop ? '·连续两次=停施工步转debug' : ''}` };
+  const branch = st.last_build_branch ?? '';
+  if (!branch) {
+    st.last_build_base = null;
+    return { rolled: false, streak, stopBuild: stop,
+      detail: `分支不明不回退·致败计数=${streak}${stop ? '·连续两次=转debug' : ''}` };
+  }
+  // 校验分支存在
+  const chk = spawnSync('git', ['-C', tcBase, 'rev-parse', '--verify', `refs/heads/${branch}`], { encoding: 'utf8', timeout: 30_000 });
+  if (chk.status !== 0) {
+    st.last_build_base = null; st.last_build_branch = null;
+    return { rolled: false, streak, stopBuild: stop,
+      detail: `回退失败：分支 ${branch} 不存在（${(chk.stderr || '').slice(-60)}）·致败计数=${streak}照实${stop ? '·连续两次=转debug' : ''}` };
+  }
+  // 回退=分支重置到施工前基线
+  const upd = spawnSync('git', ['-C', tcBase, 'update-ref', `refs/heads/${branch}`, base], { encoding: 'utf8', timeout: 30_000 });
+  if (upd.status !== 0) {
+    return { rolled: false, streak, stopBuild: stop,
+      detail: `回退失败：update-ref rc=${upd.status}（${(upd.stderr || '').slice(-60)}）·致败计数=${streak}照实` };
+  }
+  st.last_build_base = null; st.last_build_branch = null;
+  // 连续两次致败=真切态（setFlag 落卷·既有形）
+  if (stop && io?.setFlag) {
+    try { io.setFlag('debug', `build-fail-streak:${streak}`); st.flag_state = 'debug'; } catch { /* 切态失败留痕于调用方 */ }
+  }
+  return { rolled: true, streak, stopBuild: stop, detail: `回退一代到基线 ${base.slice(0, 8)}·致败计数=${streak}${stop ? '·连续两次=已切debug' : ''}` };
 }
 
 /** 均分回落判定（联审两对象均分·与上一轮比较）：回落 >BUILD_ROLLBACK_DROP =真 */
@@ -1171,7 +1189,11 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
         const em = JSON.parse(readFileSync(emPath, 'utf8')) as Record<string, unknown>;
         em.build_step = { round, action: result.action, reason: result.reason, branch: result.branch ?? null,
           base_commit: baseCommit || null, head_commit: headCommit || null, changed_files: changedFiles, line_delta: lineDelta, adopt };
-        if (result.action === 'built') em.build_report_ref = path.join(wtPath, 'build-report.json');
+        if (result.action === 'built') {
+          em.build_report_ref = path.join(wtPath, 'build-report.json');
+          st.last_build_base = baseCommit;   // 复核修2：施工前基线记入 state（回退引擎从这里取）
+          st.last_build_branch = branch;
+        }
         writeFileSync(emPath, JSON.stringify(em, null, 1) + '\n', 'utf8');
       }
       writeFileSync(path.join(runDir, 'evolve.sha'), `${branch}\n${result.action}\n`, 'utf8');

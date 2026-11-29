@@ -111,13 +111,14 @@ describe('DP-057b 回退引擎接线级演练', () => {
       const repo = makeGitRepo(td);
       const queueRoot = path.join(td, 'queue');
       mkdirSync(path.join(queueRoot, 'state'), { recursive: true });
-      writeFileSync(path.join(queueRoot, 'state', 'flag.json'), JSON.stringify({ flag: 'test' }));
+      writeFileSync(path.join(queueRoot, 'state', 'flag.json'), JSON.stringify({ flag: 'test', authority_ref: 'init:default-debug', switched_at: 'init' }));
       const runDir = path.join(td, 'run'); mkdirSync(runDir, { recursive: true });
+      // fixture 严格接口（CTO 21:49 修）：不塞 setFlag 哨兵——「不得切态」经 flag.json
+      // authority_ref 仍 init 断言（函数形下 io.setFlag 永不被调·哨兵=死保护）
       const io = {
         queueRoot,
         nowIso: () => '2026-11-29T12:00:00Z',
         chainRunner: { run: async () => ({ ok: false, err: 'x' }) },
-        setFlag: () => { throw new Error('影子轮致败不得切态'); },
       } as never;
       const st: Record<string, unknown> = {
         round_count: 48,
@@ -136,6 +137,9 @@ describe('DP-057b 回退引擎接线级演练', () => {
         assert.equal(st.build_fail_streak, 0);
         const head = execFileSync('git', ['-C', repo.root, 'rev-parse', `refs/heads/${repo.branch}`], { encoding: 'utf8' }).trim();
         assert.equal(head, repo.buildHead, '影子轮分支不被回退');
+        // 「不得切态」经 flag.json 落卷断言（CTO 21:49 形）
+        const flagVol = JSON.parse(readFileSync(path.join(queueRoot, 'state', 'flag.json'), 'utf8'));
+        assert.equal(flagVol.authority_ref, 'init:default-debug', 'authority_ref 仍 init=未切态〔CTO 21:49 形〕');
       } finally { delete process.env.FADE_CHARTER_BUILD_ADOPT; }
     } finally { rmSync(td, { recursive: true, force: true }); }
   });
@@ -152,7 +156,6 @@ describe('DP-057b 回退引擎接线级演练', () => {
         queueRoot,
         nowIso: () => '2026-11-29T12:00:00Z',
         chainRunner: { run: async () => ({ ok: false, err: 'x' }) },
-        setFlag: () => {},
       } as never;
       process.env.FADE_CHARTER_BUILD_ADOPT = '1';
       process.env.TRICO_TC_ROOT = repo.root;

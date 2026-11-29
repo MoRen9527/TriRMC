@@ -923,7 +923,7 @@ export async function tryCharterMount(io: RoundRunnerIo, st: RunnerState, params
 // 链根；采纳开关 env FADE_CHARTER_BUILD_ADOPT=1（r51／CEO 演练轮）。
 const BUILD_MAX_FILES = 8;
 const BUILD_MAX_LINES = 400;
-const BUILD_TIMEOUT_MS = 30 * 60 * 1000;
+const BUILD_TIMEOUT_MS = 90 * 60 * 1000;
 const BUILD_TARGET_HINT_KEY = 'build_hint';   // 无提示=跳过不猜（§3·生成器侧字段）
 const BUILD_PATH_WHITELIST = [
   'TriCompany/runtime/cognition/',
@@ -983,7 +983,7 @@ export function buildGuard(changedFiles: string[], lineDelta: number, tcRoot: Pa
 }
 
 /** DP-057b 主步：链外独立施工步（触发三条件→隔离施工→守卫→留痕三态落运行目录） */
-export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params: RoundParams, runDir: string, charterOverride?: string, outsideLoop?: boolean): Promise<BuildStepResult> {
+export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params: RoundParams, runDir: string, charterOverride?: string, outsideLoop?: boolean, itemsRange?: string): Promise<BuildStepResult> {
   const flag = readFlag(io).flag;
   // 复核修2：消费对象=**签过的暂存件**（charterOverride 显式或按运行号到暂存束取签过件·先拉取再过门）
   // ——运行目录里那份是未签件（生成形），不能作施工输入。
@@ -1041,7 +1041,13 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
     const ch = JSON.parse(readFileSync(charterRef, 'utf8')) as Record<string, unknown>;
     items = Array.isArray(ch.items) ? (ch.items as Array<Record<string, unknown>>) : [];
   } catch { return { action: 'skipped', reason: '任务书解析失败（不猜）' }; }
-  const buildable = items.filter((it) => typeof it[BUILD_TARGET_HINT_KEY] === 'string' && String(it[BUILD_TARGET_HINT_KEY]).trim());
+  // 单条影子形（CTO 裁 20:38）：--items N-M 条目范围（1 基闭区间·抽一条验通路不跑全量）
+  let scoped = items;
+  if (itemsRange) {
+    const mR = itemsRange.match(/^(\d+)-(\d+)$/);
+    if (mR) scoped = items.slice(Number(mR[1]) - 1, Number(mR[2]));
+  }
+  const buildable = scoped.filter((it) => typeof it[BUILD_TARGET_HINT_KEY] === 'string' && String(it[BUILD_TARGET_HINT_KEY]).trim());
   if (!buildable.length) return { action: 'skipped', reason: '任务书条目零 build_hint（无提示不猜·跳过）' };
   const itemLines = buildable.map((it, i) =>
     `${i + 1}. [${String(it.opinion_id ?? '?')}] ${String(it.title ?? '')}\n   目标提示(${BUILD_TARGET_HINT_KEY}): ${String(it[BUILD_TARGET_HINT_KEY])}\n   change: ${String(it.change ?? '')}\n   verify: ${String(it.verify ?? '')}\n   rollback: ${String(it.rollback ?? '')}`).join('\n');

@@ -8,8 +8,9 @@ const mode = (arg('mode') ?? 'shadow').toLowerCase();   // shadow | build
 const charter = arg('charter');                          // 签过暂存件（显式·CTO 二轮修1）
 const week = arg('week') ?? '';                          // 2026-W48 形（挂载步同形）
 const tmvRoot = arg('tmv-root') ?? 'D:/Code/ai/TriMetaverse';   // 开发区缺省形
+const itemsRange = arg('items');                       // 单条影子形：--items 5-5
 if (!runDir || !runId) {
-  console.error('usage: charter_build_cli --run-dir <dir> --run-id <id> --mode shadow|build --charter <signed> --week 2026-W48 [--tmv-root <root>] [--round N]');
+  console.error('usage: charter_build_cli --run-dir <dir> --run-id <id> --mode shadow|build --charter <signed> --week 2026-W48 [--items N-M] [--tmv-root <root>] [--round N]');
   process.exit(2);
 }
 if (mode !== 'shadow' && mode !== 'build') {
@@ -40,7 +41,7 @@ const io = {
 } as unknown as RoundRunnerIo;
 const params: RoundParams = { run_id: runId, runDir, from_week: week || '2026-W48', to_week: arg('to-week') ?? 'W49', start_date: arg('start-date') ?? '', tmvRoot };
 void (async () => {
-  const r = await runCharterBuild(io, st, params, runDir, charter, true);   // outsideLoop=true（循环外显式·不受态判定约束）
+  const r = await runCharterBuild(io, st, params, runDir, charter, true, itemsRange);   // outsideLoop=true（循环外显式）
   console.log(JSON.stringify(r, null, 1));
   process.exit(r.action === 'built' ? 0 : r.action === 'skipped' ? 0 : 3);   // 影子/跳过=0·守卫拒=3
 })();

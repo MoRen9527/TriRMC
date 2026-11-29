@@ -978,7 +978,7 @@ export function buildGuard(changedFiles: string[], lineDelta: number, tcRoot: Pa
 }
 
 /** DP-057b 主步：链外独立施工步（触发三条件→隔离施工→守卫→留痕三态落运行目录） */
-export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params: RoundParams, runDir: string, charterOverride?: string): Promise<BuildStepResult> {
+export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params: RoundParams, runDir: string, charterOverride?: string, outsideLoop?: boolean): Promise<BuildStepResult> {
   const flag = readFlag(io).flag;
   // 复核修2：消费对象=**签过的暂存件**（charterOverride 显式或按运行号到暂存束取签过件·先拉取再过门）
   // ——运行目录里那份是未签件（生成形），不能作施工输入。
@@ -1015,7 +1015,8 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
     gatePass = charterGateCheck(readFileSync(charterRef)).code === 'PASS';
   } catch { gatePass = false; }
   // 触发三条件（裁决附加：步结果三态逐轮落运行目录）+复核修3（采纳开关=拒绝·回退引擎后批）
-  if (flag !== 'test') return { action: 'skipped', reason: `flag=${flag}（非 test 不接·debug 走挂树通道）` };
+  // CTO 二轮裁：循环外显式调用（outsideLoop·人或席位按派工发起）不受态判定约束——其余三条件照旧
+  if (flag !== 'test' && !outsideLoop) return { action: 'skipped', reason: `flag=${flag}（非 test 不接·debug 走挂树通道）` };
   if (!gatePass) return { action: 'skipped', reason: `任务书未过批门（${charterRef}）` };
   if (st.build_rollback_pending) return { action: 'skipped', reason: '上轮施工待回退（回退未消化·不叠新施工）' };
   if ((st.build_fail_streak ?? 0) >= 2) return { action: 'skipped', reason: '连续两次施工致败——施工步停·转 debug 候 CEO' };

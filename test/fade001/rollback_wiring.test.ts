@@ -3,7 +3,7 @@
 // C 影子切采纳=清影子轮字段不回退／D 均分回落路（>10 回退·≤10 不回退且 prev 照更新）
 import assert from 'node:assert';
 import { describe, it, beforeEach, afterEach } from 'node:test';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -81,12 +81,12 @@ describe('DP-057b 回退引擎接线级演练', () => {
       const runDir = path.join(td, 'run'); mkdirSync(runDir, { recursive: true });
       process.env.FADE_CHARTER_BUILD_ADOPT = '1';
       process.env.TRICO_TC_ROOT = repo.root;
-      const flagCalls: Array<[string, string]> = [];
+      // 复核修①fixture 同步：假 io 去掉 setFlag 方法=严格 RoundRunnerIo 形——
+      // setFlag 真调用经 flag.json 落卷验证（CTO：「两边在同一个产线永不存在的 io 形上验了假形」修）
       const io = {
         queueRoot,
         nowIso: () => '2026-11-29T12:00:00Z',
         chainRunner: { run: async () => ({ ok: false, err: 'x' }) },
-        setFlag: (flag: string, reason: string) => { flagCalls.push([flag, reason]); },
       } as never;
       const st: Record<string, unknown> = {
         round_count: 48, flag_state: 'test',
@@ -97,9 +97,11 @@ describe('DP-057b 回退引擎接线级演练', () => {
       const mod = await import('../../src/fade001/round_runner.ts');
       mod.maybeChainFailRollback(io, st as never, params as never);
       assert.equal(st.build_fail_streak, 2);
-      assert.equal(flagCalls.length, 1, 'setFlag 真调用');
-      assert.equal(flagCalls[0][0], 'debug');
       assert.equal(st.flag_state, 'debug', '真切态');
+      // setFlag 真调用=flag.json 落卷验证（产线形）
+      const flagVol = JSON.parse(readFileSync(path.join(queueRoot, 'state', 'flag.json'), 'utf8'));
+      assert.equal(flagVol.flag, 'debug');
+      assert.equal(flagVol.authority_ref, 'build-fail-streak:2');
     } finally { rmSync(td, { recursive: true, force: true }); }
   });
 

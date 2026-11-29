@@ -1015,9 +1015,13 @@ export function rollbackLastBuild(io: RoundRunnerIo, st: RunnerState, tcBase: st
       detail: `回退失败：update-ref rc=${upd.status}（${(upd.stderr || '').slice(-60)}）·致败计数=${streak}照实` };
   }
   st.last_build_base = null; st.last_build_branch = null;
-  // 连续两次致败=真切态（setFlag 落卷·既有形）
-  if (stop && io?.setFlag) {
-    try { io.setFlag('debug', `build-fail-streak:${streak}`); st.flag_state = 'debug'; } catch { /* 切态失败留痕于调用方 */ }
+  // 连续两次致败=真切态（CTO 硬缺口①修：setFlag 为导出独立函数·非 io 方法——
+  //  真 io 下 io?.setFlag 恒 undefined=切态永不发生实锚修）
+  if (stop) {
+    try {
+      setFlag(io, 'debug', `build-fail-streak:${streak}`);
+      st.flag_state = 'debug';
+    } catch { /* 切态失败留痕于调用方 */ }
   }
   return { rolled: true, streak, stopBuild: stop, detail: `回退一代到基线 ${base.slice(0, 8)}·致败计数=${streak}${stop ? '·连续两次=已切debug' : ''}` };
 }
@@ -1032,7 +1036,10 @@ export function maybeChainFailRollback(io: RoundRunnerIo, st: RunnerState, param
     return;
   }
   const tcBase = process.env.TRICO_TC_ROOT ?? '';
-  if (!tcBase) return;
+  if (!tcBase) {
+    appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback_skipped', reason: 'tc_root_missing' });
+    return;
+  }
   const rb = rollbackLastBuild(io, st, tcBase);
   appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback', trigger: 'chain_fail', streak: rb.streak, stop: rb.stopBuild, detail: rb.detail });
   console.error(`[fade001:build-rollback] ${rb.detail}`);
@@ -1041,13 +1048,21 @@ export function maybeChainFailRollback(io: RoundRunnerIo, st: RunnerState, param
 /** DP-057b 接线·均分回落路（轮末钩后调·回落 >BUILD_ROLLBACK_DROP 才回退）*/
 export function maybeScoreDropRollback(io: RoundRunnerIo, st: RunnerState, params: RoundParams, grade: JointGrade): void {
   if (process.env.FADE_CHARTER_BUILD_ADOPT !== '1' || !st.last_build_branch) return;
-  if (st.last_build_adopt !== true) { st.last_build_branch = null; st.last_build_base = null; st.build_fail_streak = 0; return; }
+  if (st.last_build_adopt !== true) {
+    // 软缺口③（CTO 修单）：与链败路对称——影子清也落 skipped 留痕
+    appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback_skipped', reason: 'shadow-branch-under-new-adopt', cleared: ['last_build_branch', 'last_build_base', 'build_fail_streak'] });
+    st.last_build_branch = null; st.last_build_base = null; st.build_fail_streak = 0;
+    return;
+  }
   if (grade.a === null || grade.b === null) return;
   const curAvg = (grade.a + grade.b) / 2;
   const prevAvg = st.prev_joint_avg ?? null;
   if (!isScoreDrop(prevAvg, curAvg)) return;
   const tcBase = process.env.TRICO_TC_ROOT ?? '';
-  if (!tcBase) return;
+  if (!tcBase) {
+    appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback_skipped', reason: 'tc_root_missing' });
+    return;
+  }
   const rb = rollbackLastBuild(io, st, tcBase);
   appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback', trigger: 'score_drop', prev_avg: prevAvg, cur_avg: curAvg, streak: rb.streak, stop: rb.stopBuild, detail: rb.detail });
   console.error(`[fade001:build-rollback] ${rb.detail}（prev=${prevAvg} cur=${curAvg}）`);

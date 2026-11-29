@@ -183,6 +183,8 @@ export interface RunnerState {
   build_fail_streak?: number;              // 连续施工致败计数（回退不计入熔断轮次但要计数〔§4〕）
   build_rollback_pending?: boolean;        // 上轮施工待回退（未消化不叠新施工〔触发三条件③〕）
   last_build_branch?: string | null;       // 最近施工分支（回退一代定位锚）
+  last_build_round?: number | null;        // DP-058-1 补③：候选产出轮（审计锚·清零判定不比较〔CTO 补勘正二〕）
+  build_wait_rounds?: number;              // DP-058-1 补②：候选累计等待轮数（built 置 0·waiting/skipped-undigested +1·消化或回退清候选归 0〔CTO 实现锚〕）
   prev_joint_avg?: number | null;          // 上一轮联审两对象均分（回退引擎回落判定基准）
   // P4 批准权载体（CTO 卷 be7afadff §二·CEO 决议戊）：任务书派生链的审批挂载面
   pending_charter_ref?: string | null;     // 待批任务书引用（派生任务书生成后挂载）
@@ -989,6 +991,9 @@ export function rollbackLastBuild(io: RoundRunnerIo, st: RunnerState, tcBase: st
   const stop = streak >= 2;
   // 复核修1：回退动作完成（成功或失败）都清待回退标记——否则施工步触发条件③死锁
   st.build_rollback_pending = false;
+  // DP-058-1 补②锚：回退清候选→wait_rounds/last_build_round 归 0（消化清零或回退清候选时归 0）
+  st.build_wait_rounds = 0;
+  st.last_build_round = null;
   const base = st.last_build_base;
   if (!base) {
     st.last_build_branch = null;
@@ -1033,6 +1038,7 @@ export function maybeChainFailRollback(io: RoundRunnerIo, st: RunnerState, param
   if (st.last_build_adopt !== true) {
     appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback_skipped', reason: 'shadow-branch-under-new-adopt', cleared: ['last_build_branch', 'last_build_base', 'build_fail_streak'] });
     st.last_build_branch = null; st.last_build_base = null; st.build_fail_streak = 0;
+    st.build_wait_rounds = 0; st.last_build_round = null;   // DP-058-1 补②锚：候选清→归 0
     return;
   }
   const tcBase = process.env.TRICO_TC_ROOT ?? '';
@@ -1052,6 +1058,7 @@ export function maybeScoreDropRollback(io: RoundRunnerIo, st: RunnerState, param
     // 软缺口③（CTO 修单）：与链败路对称——影子清也落 skipped 留痕
     appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback_skipped', reason: 'shadow-branch-under-new-adopt', cleared: ['last_build_branch', 'last_build_base', 'build_fail_streak'] });
     st.last_build_branch = null; st.last_build_base = null; st.build_fail_streak = 0;
+    st.build_wait_rounds = 0; st.last_build_round = null;   // DP-058-1 补②锚：候选清→归 0
     return;
   }
   if (grade.a === null || grade.b === null) return;
@@ -1136,9 +1143,15 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   if (flag !== 'test' && !outsideLoop) return { action: 'skipped', reason: `flag=${flag}（非 test 不接·debug 走挂树通道）` };
   if (!gatePass) return { action: 'skipped', reason: `任务书未过批门（${charterRef}）` };
   if (st.build_rollback_pending) return { action: 'skipped', reason: '上轮施工待回退（回退未消化·不叠新施工）' };
-  if ((st.build_fail_streak ?? 0) >= 2) return { action: 'skipped', reason: '连续两次施工致败——施工步停·转 debug 候 CEO' };
   const adopt = process.env.FADE_CHARTER_BUILD_ADOPT === '1';
-  if (adopt) return { action: 'skipped', reason: '采纳未接线（回退引擎后批·FADE_CHARTER_BUILD_ADOPT 暂拒——CTO 复核修3 二选一取拒绝形）' };
+  // DP-058-1 补①（阻断级·CTO 勘正：回退判定之后·streak 判定之前）：仅采纳态加
+  // 上轮候选未消化不叠新施工道——影子态不加（每轮建新分支无害·不触发回退）。
+  if (adopt && st.last_build_branch) {
+    st.build_wait_rounds = (st.build_wait_rounds ?? 0) + 1;   // 补②锚：waiting/skipped-undigested +1
+    appendStateJournal(String(params.runDir ?? ''), { event: 'build_step_skipped', reason: 'candidate_undigested', waiting_for_round: st.last_build_round ?? null, wait_rounds: st.build_wait_rounds });
+    return { action: 'skipped', reason: '上轮候选未消化·不叠新施工（采纳态·wait_rounds=' + (st.build_wait_rounds ?? 0) + '）' };
+  }
+  if ((st.build_fail_streak ?? 0) >= 2) return { action: 'skipped', reason: '连续两次施工致败——施工步停·转 debug 候 CEO' };
   const runId = String(params.run_id ?? `r${st.round_count ?? 0}`);
   const round = st.round_count ?? 0;
   const branch = `fade001/evolve/${runId}/r${round + 1}`;
@@ -1219,6 +1232,8 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
           st.last_build_base = baseCommit;   // 复核修2：施工前基线记入 state（回退引擎从这里取）
           st.last_build_branch = branch;
           st.last_build_adopt = adopt;       // CTO ④：记分支产出时采纳态（回退门控比对用）
+          st.last_build_round = round;       // DP-058-1 补③：候选产出轮（审计锚·不分 adopt）
+          st.build_wait_rounds = 0;          // DP-058-1 补②锚：候选 built 时置 0
         }
         writeFileSync(emPath, JSON.stringify(em, null, 1) + '\n', 'utf8');
       }

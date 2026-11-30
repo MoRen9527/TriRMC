@@ -1288,46 +1288,20 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   // DP-009 三修①：spawn 前剥 model 后缀（真 ID=_MODEL 剥 [1M] 等·见 stripModelSuffix 注释）
   const strippedEnv = stripModelSuffix(buildEnv);
   strippedEnv.CLAUDECODE = '';
-  // Windows 下 claude=claude.cmd（spawnSync 裸名对 .cmd ENOENT 实锚修·shell 解析）
-  const claudeExe = process.platform === 'win32' ? 'claude.cmd' : 'claude';
-  // DP-057b 增项（COS 台账 1281·CTO 08:18 读数）：--allowedTools=免审批白名单**非可用面限制**
-  // （代理 26 工具全开·bypassPermissions 可 git push）→ 工具面真限定三件：
-  // ① --tools 最小集（6 件施工所需·砍 20 件网络/工作树/计划类）② --disallowedTools 排除
-  // 网络/工作树类 ③ --settings deny 规则（git push/merge/remote/网络 curl 执行前拒·非守卫事后判）
-  const buildSettings = {
-    permissions: { deny: ['Bash(git push:*)', 'Bash(git merge:*)', 'Bash(git remote:*)',
-      'Bash(git fetch:*)', 'Bash(git pull:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'WebFetch', 'WebSearch'] },
-  };
-  const settingsPath = path.join(wtPath, 'build-settings.json');
-  // DP-009 退修①（CTO 15:27）：--mcp-config 传**文件路径**非 JSON 字面量——
-  // Windows cmd.exe 剥双引号→JSON 当文件路径→claude rc=1 实锚（r50 条 3 失败真因）
-  const emptyMcpPath = path.join(wtPath, 'empty-mcp.json').replace(/\\/g, '/');
-  writeFileSync(emptyMcpPath, JSON.stringify({ mcpServers: {} }, null, 2) + '\n', 'utf8');
-  writeFileSync(settingsPath, JSON.stringify(buildSettings, null, 2) + '\n', 'utf8');
-  // 长提示经 **stdin** 喂（-p 无提示参=读 stdin）——巨长多行 CJK 提示过 cmd shell argv 会断裂（实锚）
-  // DP-009 GLM 轨实锚（11-30）：settings env 覆盖 shell env（全局 settings=DS 单点）——
-  // ps1 设 GLM 对子 claude 无效；--model flag 优先级最高（实测 init=glm-5.3-flash）→
-  // 从运行器进程 env（ps1 继承·普通 node 不吃 settings）取模型名传 flag。
-  const _modelOverride = strippedEnv.ANTHROPIC_MODEL;
-  const _modelFlag = _modelOverride ? ['--model', _modelOverride] : [];
-  const r = spawnSync(claudeExe, ['-p', '--output-format', 'json', '--max-turns', '80', ..._modelFlag,
-    '--tools', 'Read,Edit,Write,Glob,Grep,Bash',
-    '--disallowedTools', 'WebFetch,WebSearch,NotebookEdit,EnterWorktree,ExitWorktree,Monitor,PushNotification',
-    '--settings', settingsPath.replace(/\\/g, '/'),
-    '--allowedTools', BUILD_ALLOWED_TOOLS.join(','),
-    // 无头会话工具放行（隔离 worktree+白名单双约束下·无头无交互审批面——CTO run-v3 同形）
-    '--dangerously-skip-permissions',
-    // CTO 复核一补（08:53）：--tools 只管内建 6 件·MCP servers 照常加载（codegraph 9 件
-    // 实锚=面没关死）——strict-mcp-config+空 mcp-config 关全部 MCP（codegraph 只读无害·
-    // 但面计数 15≠6·关死为准）
-    '--strict-mcp-config', '--mcp-config', emptyMcpPath], {
-    cwd: wtPath, encoding: 'utf8', timeout: BUILD_TIMEOUT_MS, env: strippedEnv,
-    // DP-009 第三轮实锚：signal=SIGTERM+error_code=ENOBUFS——spawnSync 默认 maxBuffer 1MiB·
-    // --output-format json 全流超限→Node 杀子进程（代理已写完 report+2 文件 192 行 21 passed 仍被杀）
+  // DP-20261130-012（CTO 21:25 方案 TMV 61e70aaf2）:施工代理走抽象层 build_agent——
+  // env FADE_BUILD_AGENT=claude|dsh（缺省 claude=现行为不动）·四约束/守卫/report 零改
+  const _agent = getBuildAgent();
+  const _spec: BuildAgentSpec = {
+    prompt, cwd: wtPath, env: strippedEnv, timeoutMs: BUILD_TIMEOUT_MS,
     maxBuffer: 64 * 1024 * 1024,
-    input: prompt,
-    shell: process.platform === 'win32',
-  });
+    maxTurns: 80,
+    allowedTools: BUILD_ALLOWED_TOOLS,
+    disallowedTools: ['WebFetch', 'WebSearch', 'NotebookEdit', 'EnterWorktree', 'ExitWorktree', 'Monitor', 'PushNotification'],
+    tools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash'],
+    model: strippedEnv.ANTHROPIC_MODEL || '',
+    settingsPath, mcpConfigPath: emptyMcpPath,
+  };
+  const r = _agent.run(_spec);   // claudeAgent 现形全加固保留·dshAgent headless 形（零凭据面）
   // 守卫（第二道·复核修5/6/7）：基 commit=建树时 HEAD——diff base..HEAD 真算+提交号前进判（非 commit 词面）+shortstat 真行数
   const headCommit = (spawnSync('git', ['-C', wtPath, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 30_000 }).stdout || '').trim();
   const advanced = !!baseCommit && !!headCommit && baseCommit !== headCommit;   // 修5：提交号前进=真施工
@@ -1354,7 +1328,7 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   const reportOk = existsSync(path.join(wtPath, 'build-report.json'));
   const result: BuildStepResult = guard.ok && advanced && r.status === 0 && reportOk
     ? { action: 'built', reason: `施工完成（影子态·不采纳——基 ${baseCommit.slice(0, 8)}→${headCommit.slice(0, 8)}·${changedFiles.length} 文件 ${lineDelta} 行）`, branch, build_report_ref: 'build-report.json' }
-    : { action: 'guard-rejected', reason: `施工未过守卫: ${guard.reason}${advanced ? '' : '（提交号未前进=未真施工）'}${reportOk ? '' : '（build-report.json 缺）'} rc=${r.status}`, stderr_tail: String(r.stderr ?? '').slice(-500), stdout_tail: String(r.stdout ?? '').slice(-500), signal: r.signal ?? null, error_code: (r.error as NodeJS.ErrnoException | undefined)?.code ?? '' };
+    : { action: 'guard-rejected', reason: `施工未过守卫: ${guard.reason}${advanced ? '' : '（提交号未前进=未真施工）'}${reportOk ? '' : '（build-report.json 缺）'} rc=${r.status}`, stderr_tail: String(r.stderr ?? '').slice(-500), stdout_tail: String(r.stdout ?? '').slice(-500), signal: r.signal ?? null, error_code: r.errorCode || '' };
   // 三态落运行目录（execution-manifest 补 build_report_ref+步结果+守卫读数）
   try {
     if (existsSync(runDir)) {

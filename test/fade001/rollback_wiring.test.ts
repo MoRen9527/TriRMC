@@ -195,4 +195,27 @@ describe('DP-057b 回退引擎接线级演练', () => {
     assert.equal(buildHintOf({}), '', '双缺=空→跳过');
     assert.equal(buildHintOf({ build_hint: '   ', target: 'a.py' }), 'a.py', 'hint 空白=fallback target');
   });
+  it('案G build_agent：切档三形/dsh 参数形+stdin 喂/rc 透传（桩测·CTO 21:25 判据②）', async () => {
+    const { getBuildAgent, dshAgent } = await import('../../src/fade001/build_agent.ts');
+    assert.equal(getBuildAgent({} as never).name, 'claude', '缺省=claude（现行为不动）');
+    assert.equal(getBuildAgent({ FADE_BUILD_AGENT: 'dsh' } as never).name, 'dsh', 'env 切 dsh');
+    assert.equal(getBuildAgent({ FADE_BUILD_AGENT: 'weird' } as never).name, 'claude', '非法值→claude');
+    const td = mkdtempSync(path.join(tmpdir(), 'bag-'));
+    try {
+      const stub = path.join(td, 'fake-dsh.cmd');
+      // CRLF 拼接避开转义（cmd 批文件须 CRLF·memory 族）
+      const _crlf = String.fromCharCode(13) + String.fromCharCode(10);
+      const stubLines = ['@echo off', 'echo ARGS %*', 'findstr /R "." > "' + td + '\\stdin.txt"', 'exit /b 7'];
+      writeFileSync(stub, stubLines.join(_crlf) + _crlf);
+      process.env.FADE_DSH_BIN = stub; process.env.FADE_DSH_PROFILE = 'headless';
+      try {
+        const r = dshAgent.run({ prompt: 'hello-prompt-xyz', cwd: td, env: process.env, timeoutMs: 30000,
+          maxBuffer: 4 * 1024 * 1024, maxTurns: 1, allowedTools: [], disallowedTools: [], tools: [],
+          model: '', settingsPath: '', mcpConfigPath: '' });
+        assert.equal(r.status, 7, 'rc 透传（桩 exit 7）');
+        assert.ok(r.stdout.includes('--profile headless --json -'), 'dsh 参数形对');
+        assert.ok(readFileSync(path.join(td, 'stdin.txt'), 'utf8').includes('hello-prompt-xyz'), 'stdin 喂 prompt');
+      } finally { delete process.env.FADE_DSH_BIN; delete process.env.FADE_DSH_PROFILE; }
+    } finally { rmSync(td, { recursive: true, force: true }); }
+  });
 });

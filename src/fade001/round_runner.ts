@@ -1287,7 +1287,12 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   writeFileSync(emptyMcpPath, JSON.stringify({ mcpServers: {} }, null, 2) + '\n', 'utf8');
   writeFileSync(settingsPath, JSON.stringify(buildSettings, null, 2) + '\n', 'utf8');
   // 长提示经 **stdin** 喂（-p 无提示参=读 stdin）——巨长多行 CJK 提示过 cmd shell argv 会断裂（实锚）
-  const r = spawnSync(claudeExe, ['-p', '--output-format', 'json', '--max-turns', '40',
+  // DP-009 GLM 轨实锚（11-30）：settings env 覆盖 shell env（全局 settings=DS 单点）——
+  // ps1 设 GLM 对子 claude 无效；--model flag 优先级最高（实测 init=glm-5.3-flash）→
+  // 从运行器进程 env（ps1 继承·普通 node 不吃 settings）取模型名传 flag。
+  const _modelOverride = strippedEnv.ANTHROPIC_MODEL;
+  const _modelFlag = _modelOverride ? ['--model', _modelOverride] : [];
+  const r = spawnSync(claudeExe, ['-p', '--output-format', 'json', '--max-turns', '40', ..._modelFlag,
     '--tools', 'Read,Edit,Write,Glob,Grep,Bash',
     '--disallowedTools', 'WebFetch,WebSearch,NotebookEdit,EnterWorktree,ExitWorktree,Monitor,PushNotification',
     '--settings', settingsPath.replace(/\\/g, '/'),

@@ -1304,6 +1304,9 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
     // 但面计数 15≠6·关死为准）
     '--strict-mcp-config', '--mcp-config', emptyMcpPath], {
     cwd: wtPath, encoding: 'utf8', timeout: BUILD_TIMEOUT_MS, env: strippedEnv,
+    // DP-009 第三轮实锚：signal=SIGTERM+error_code=ENOBUFS——spawnSync 默认 maxBuffer 1MiB·
+    // --output-format json 全流超限→Node 杀子进程（代理已写完 report+2 文件 192 行 21 passed 仍被杀）
+    maxBuffer: 64 * 1024 * 1024,
     input: prompt,
     shell: process.platform === 'win32',
   });

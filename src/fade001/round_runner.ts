@@ -975,6 +975,7 @@ export interface BuildStepResult {
   reason: string;
   branch?: string;
   build_report_ref?: string;
+  stderr_tail?: string;   // DP-009 退修②（CTO 15:27）：guard-rejected 可观测面（r.stderr 尾 500）
 }
 
 // ── DP-057b 第二批：回退引擎（裁决 §4·采纳态硬前置·CTO 21:27 令可开·21:31 复核三修落定）────
@@ -1258,6 +1259,10 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
       'Bash(git fetch:*)', 'Bash(git pull:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'WebFetch', 'WebSearch'] },
   };
   const settingsPath = path.join(wtPath, 'build-settings.json');
+  // DP-009 退修①（CTO 15:27）：--mcp-config 传**文件路径**非 JSON 字面量——
+  // Windows cmd.exe 剥双引号→JSON 当文件路径→claude rc=1 实锚（r50 条 3 失败真因）
+  const emptyMcpPath = path.join(wtPath, 'empty-mcp.json').replace(/\\/g, '/');
+  writeFileSync(emptyMcpPath, JSON.stringify({ mcpServers: {} }, null, 2) + '\n', 'utf8');
   writeFileSync(settingsPath, JSON.stringify(buildSettings, null, 2) + '\n', 'utf8');
   // 长提示经 **stdin** 喂（-p 无提示参=读 stdin）——巨长多行 CJK 提示过 cmd shell argv 会断裂（实锚）
   const r = spawnSync(claudeExe, ['-p', '--output-format', 'json', '--max-turns', '40',
@@ -1270,7 +1275,7 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
     // CTO 复核一补（08:53）：--tools 只管内建 6 件·MCP servers 照常加载（codegraph 9 件
     // 实锚=面没关死）——strict-mcp-config+空 mcp-config 关全部 MCP（codegraph 只读无害·
     // 但面计数 15≠6·关死为准）
-    '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'], {
+    '--strict-mcp-config', '--mcp-config', emptyMcpPath], {
     cwd: wtPath, encoding: 'utf8', timeout: BUILD_TIMEOUT_MS, env: buildEnv,
     input: prompt,
     shell: process.platform === 'win32',
@@ -1287,7 +1292,7 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   const reportOk = existsSync(path.join(wtPath, 'build-report.json'));
   const result: BuildStepResult = guard.ok && advanced && r.status === 0 && reportOk
     ? { action: 'built', reason: `施工完成（影子态·不采纳——基 ${baseCommit.slice(0, 8)}→${headCommit.slice(0, 8)}·${changedFiles.length} 文件 ${lineDelta} 行）`, branch, build_report_ref: 'build-report.json' }
-    : { action: 'guard-rejected', reason: `施工未过守卫: ${guard.reason}${advanced ? '' : '（提交号未前进=未真施工）'}${reportOk ? '' : '（build-report.json 缺）'} rc=${r.status}` };
+    : { action: 'guard-rejected', reason: `施工未过守卫: ${guard.reason}${advanced ? '' : '（提交号未前进=未真施工）'}${reportOk ? '' : '（build-report.json 缺）'} rc=${r.status}`, stderr_tail: String(r.stderr ?? '').slice(-500) };
   // 三态落运行目录（execution-manifest 补 build_report_ref+步结果+守卫读数）
   try {
     if (existsSync(runDir)) {

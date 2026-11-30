@@ -1360,11 +1360,36 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
       writeFileSync(path.join(runDir, 'evolve.sha'), `${branch}\n${result.action}\n`, 'utf8');
     }
   } catch { /* 留痕零阻断 */ }
-  // CTO 三（20:58 裁）：施工步结束无论成败清工作树（分支留——提交在分支上不丢）
+  // CTO 23:34 裁（cleanup 保留策略·BOD 转）：evidence_captured 先落 journal→再清 worktree——
+  // **保留面=分支** `fade001/evolve/<run>/<r>`（轻量引用·防 git gc·事后 git show 可取 diff=复核前提）·
+  // worktree 可清（重）但清前 build-report/git-log/diff-stat 已复制 runDir/evidence-<round>/（守卫判定前）·
+  // 清理触发=journal evidence_captured 之后。built 态分支保留待复核（其余态同形·分支本就留）。
+  captureEvidenceThenCleanup(String(params.runDir ?? ''), wtPath, tcBase, round, {
+    action: result.action, branch, head_commit: headCommit || null, base_commit: baseCommit || null,
+  });
+  return result;
+}
+
+/** cleanup 保留策略（CTO 23:34 裁·抽函数供白盒）：journal evidence_captured→清 worktree。
+ *  分支不删（保留面·复核前提）；journal 失败不阻清理（留痕零阻断）。 */
+export function captureEvidenceThenCleanup(
+  runDir: string, wtPath: string, tcBase: string, round: number,
+  meta: { action: string; branch: string; head_commit: string | null; base_commit: string | null },
+): void {
+  try {
+    appendStateJournal(runDir, {
+      event: 'evidence_captured',
+      action: meta.action,
+      branch: meta.branch,                     // 分支保留=复核前提（不删）
+      base_commit: meta.base_commit,
+      head_commit: meta.head_commit,
+      evidence_dir: `evidence-${round}`,
+      report_kept: meta.action === 'built',    // built=保留待复核·其余照旧清
+    });
+  } catch { /* 留痕零阻断 */ }
   try {
     spawnSync('git', ['-C', tcBase, 'worktree', 'remove', '--force', wtPath], { encoding: 'utf8', timeout: 60_000 });
   } catch { /* 清理零阻断 */ }
-  return result;
 }
 
 /** CEO 裁决事件源（round-queue/state/ceo-ruling.json 落卷=体内 await 事件源·>72h 升级催办挂起保持） */

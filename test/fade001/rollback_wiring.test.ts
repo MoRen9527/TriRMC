@@ -218,4 +218,31 @@ describe('DP-057b 回退引擎接线级演练', () => {
       } finally { delete process.env.TRIRMC_DSH_BIN; delete process.env.TRIRMC_DSH_PROFILE; }
     } finally { rmSync(td, { recursive: true, force: true }); }
   });
+  it('案H cleanup 保留策略：journal evidence_captured 先落→worktree 清→分支不删（CTO 23:34 裁）', async () => {
+    const { captureEvidenceThenCleanup } = await import('../../src/fade001/round_runner.ts');
+    const td = mkdtempSync(path.join(tmpdir(), 'cec-'));
+    try {
+      const runDir = path.join(td, 'run'); mkdirSync(runDir, { recursive: true });
+      // 造真 git 仓+worktree（模拟施工仓）
+      const root = path.join(td, 'TriCompany'); mkdirSync(root, { recursive: true });
+      const g = (args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+      g(['init', '-q']); g(['config', 'user.name', 't']); g(['config', 'user.email', 't@t']);
+      writeFileSync(path.join(root, 'f.py'), 'base' + String.fromCharCode(10)); g(['add', '.']); g(['commit', '-qm', 'base']);
+      const wt = path.join(td, 'wt'); const br = 'fade001/evolve/t/r1';
+      execFileSync('git', ['-C', root, 'worktree', 'add', wt, '-b', br], { encoding: 'utf8' });
+      captureEvidenceThenCleanup(runDir, wt, root, 7, { action: 'built', branch: br, head_commit: 'abc', base_commit: 'def' });
+      // ①journal 事件落
+      const jp = path.join(runDir, 'chain-journal.jsonl');
+      const evs = readFileSync(jp, 'utf8').trim().split(String.fromCharCode(10)).map((x) => JSON.parse(x));
+      const ev = evs.find((e) => e.event === 'evidence_captured');
+      assert.ok(ev, 'evidence_captured 事件落');
+      assert.equal(ev.action, 'built'); assert.equal(ev.branch, br); assert.equal(ev.report_kept, true); assert.equal(ev.evidence_dir, 'evidence-7');
+      // ②worktree 清
+      const wl = execFileSync('git', ['-C', root, 'worktree', 'list'], { encoding: 'utf8' });
+      assert.ok(!wl.includes('wt'), 'worktree 已清');
+      // ③分支不删（保留面=复核前提）
+      const bl = execFileSync('git', ['-C', root, 'branch', '--list', br], { encoding: 'utf8' });
+      assert.ok(bl.includes(br), '分支保留（不删）');
+    } finally { rmSync(td, { recursive: true, force: true }); }
+  });
 });

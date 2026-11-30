@@ -995,6 +995,7 @@ export interface BuildStepResult {
   build_report_ref?: string;
   stderr_tail?: string;   // DP-009 退修②（CTO 15:27）：guard-rejected 可观测面（r.stderr 尾 500）
   signal?: string | null; // DP-009 三修②（CTO 15:51:44）：rc=null 定性面（spawnSync signal）
+  stdout_tail?: string;   // DP-009 五修①（CTO 16:27）：第三可观测面（r.stdout 尾 500·第四轮盲判处）
   error_code?: string;    // DP-009 三修②：spawn 错误码（r.error?.code·ENOENT/ETIMEDOUT 等）
 }
 
@@ -1258,7 +1259,7 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
     `${i + 1}. [${String(it.opinion_id ?? '?')}] ${String(it.title ?? '')}\n   目标提示(${BUILD_TARGET_HINT_KEY}): ${pathMap(String(it[BUILD_TARGET_HINT_KEY]))}\n   change: ${pathMap(String(it.change ?? ''))}\n   verify: ${pathMap(String(it.verify ?? ''))}\n   rollback: ${pathMap(String(it.rollback ?? ''))}`).join('\n');
   const prompt = [
     '你是 fade-001 施工代理（DP-057b·隔离工作树无头会话）。逐条完成下列任务书条目的代码改动。',
-    `硬约束五条：①build-report.json 写完立即 git add -A && git commit -m "build: <run_id>"——未 commit=任务未完成（最高优先·上轮失败直接落点）②路径白名单=${BUILD_PATH_WHITELIST.join('、')}（越界=整轮作废）③冻结清单零触=${BUILD_FROZEN_PREFIXES.join('、')}④体量上限 ≤${BUILD_MAX_FILES} 文件 · ${BUILD_MAX_LINES} 行⑤只提交到当前分支（禁止 merge/push）。`,
+    `硬约束五条：①**先**写 build-report.json 骨架（items 全量 done=false 先行落盘）·每完成一条即时更新；②每条完成后立即 git add -A && git commit——未 commit=该条未完成；③路径白名单=${BUILD_PATH_WHITELIST.join('、')}（越界=整轮作废）；④冻结清单零触=${BUILD_FROZEN_PREFIXES.join('、')}；⑤体量上限 ≤${BUILD_MAX_FILES} 文件 · ${BUILD_MAX_LINES} 行 · 只提交到当前分支（禁止 merge/push）。`,
     '产出：每条要么有对应提交，要么在 build-report.json 明示不做理由；映射不到的条目原样标注。',
     'build-report.json 落仓库根：{items:[{opinion_id,done:boolean,files:[],selftest:string,skip_reason?}],totals:{files,lines}}。',
     '（commit 已提为硬约束①·此处不再重复）',
@@ -1292,7 +1293,7 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   // 从运行器进程 env（ps1 继承·普通 node 不吃 settings）取模型名传 flag。
   const _modelOverride = strippedEnv.ANTHROPIC_MODEL;
   const _modelFlag = _modelOverride ? ['--model', _modelOverride] : [];
-  const r = spawnSync(claudeExe, ['-p', '--output-format', 'json', '--max-turns', '40', ..._modelFlag,
+  const r = spawnSync(claudeExe, ['-p', '--output-format', 'json', '--max-turns', '80', ..._modelFlag,
     '--tools', 'Read,Edit,Write,Glob,Grep,Bash',
     '--disallowedTools', 'WebFetch,WebSearch,NotebookEdit,EnterWorktree,ExitWorktree,Monitor,PushNotification',
     '--settings', settingsPath.replace(/\\/g, '/'),
@@ -1318,21 +1319,25 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   const changedFiles = (gDiff.stdout || '').split('\n').map((x) => x.trim()).filter(Boolean);
   const sm = (gStat.stdout || '').match(/(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?/);
   const lineDelta = sm ? Number(sm[2] ?? 0) + Number(sm[3] ?? 0) : 0;   // 修7：真行数（+/-合计）
-  // DP-009 三修③（CTO 15:51:44·守卫判定前快照）：build-report.json 存于 worktree·
-  // cleanup-on-exit 会清掉——失败取证冲突修（判前快照到 runDir/evidence-<round>/·清洁规则不触此目录）
+  // DP-009 五修②（CTO 16:27·无条件证据快照·守卫判定前）：不只 reportOk——git status/diff/log
+  // 三读数无条件落 evidence-<round>/（第四轮打满时「连做了多少都不知道」教训修）+report 存在则附
   try {
-    const _brp = path.join(wtPath, 'build-report.json');
-    if (existsSync(_brp) && existsSync(runDir)) {
+    if (existsSync(runDir)) {
       const evDir = path.join(runDir, `evidence-${round}`);
       mkdirSync(evDir, { recursive: true });
-      copyFileSync(_brp, path.join(evDir, 'build-report.json'));
+      const _cap = (cmd: string[]) => { try { return spawnSync('git', ['-C', wtPath, ...cmd], { encoding: 'utf8', timeout: 30_000 }).stdout || ''; } catch { return ''; } };
+      writeFileSync(path.join(evDir, 'git-status.txt'), _cap(['status', '--short']), 'utf8');
+      writeFileSync(path.join(evDir, 'git-diff-stat.txt'), _cap(['diff', '--stat']), 'utf8');
+      writeFileSync(path.join(evDir, 'git-log.txt'), _cap(['log', '--oneline', '-3']), 'utf8');
+      const _brp = path.join(wtPath, 'build-report.json');
+      if (existsSync(_brp)) copyFileSync(_brp, path.join(evDir, 'build-report.json'));
     }
   } catch { /* 证据快照零阻断 */ }
   const guard = buildGuard(changedFiles, lineDelta, path.dirname(wtPath));
   const reportOk = existsSync(path.join(wtPath, 'build-report.json'));
   const result: BuildStepResult = guard.ok && advanced && r.status === 0 && reportOk
     ? { action: 'built', reason: `施工完成（影子态·不采纳——基 ${baseCommit.slice(0, 8)}→${headCommit.slice(0, 8)}·${changedFiles.length} 文件 ${lineDelta} 行）`, branch, build_report_ref: 'build-report.json' }
-    : { action: 'guard-rejected', reason: `施工未过守卫: ${guard.reason}${advanced ? '' : '（提交号未前进=未真施工）'}${reportOk ? '' : '（build-report.json 缺）'} rc=${r.status}`, stderr_tail: String(r.stderr ?? '').slice(-500), signal: r.signal ?? null, error_code: (r.error as NodeJS.ErrnoException | undefined)?.code ?? '' };
+    : { action: 'guard-rejected', reason: `施工未过守卫: ${guard.reason}${advanced ? '' : '（提交号未前进=未真施工）'}${reportOk ? '' : '（build-report.json 缺）'} rc=${r.status}`, stderr_tail: String(r.stderr ?? '').slice(-500), stdout_tail: String(r.stdout ?? '').slice(-500), signal: r.signal ?? null, error_code: (r.error as NodeJS.ErrnoException | undefined)?.code ?? '' };
   // 三态落运行目录（execution-manifest 补 build_report_ref+步结果+守卫读数）
   try {
     if (existsSync(runDir)) {

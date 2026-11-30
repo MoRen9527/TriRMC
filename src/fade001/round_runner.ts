@@ -1211,7 +1211,7 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
         const cands = readdirSync(stageDir).filter((f) => f.endsWith('.json')).sort();
         for (const c of cands) {
           try {
-            if (charterGateCheck(readFileSync(path.join(stageDir, c)).code === 'PASS')) {
+            if (charterGateCheck(readFileSync(path.join(stageDir, c), 'utf8')).code === 'PASS') {
               charterRef = path.join(stageDir, c);
               break;
             }

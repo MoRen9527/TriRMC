@@ -970,12 +970,32 @@ const BUILD_ENV_ALLOW = ['PATH', 'SystemRoot', 'TEMP', 'TMP', 'HOME', 'USERPROFI
   'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL',
   'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL'];
 
+/** DP-009 三修①（CTO 15:51:44 终裁）：spawn claude 子进程前剥 model 后缀。
+ *  [1M] 是 CC 客户端开关（主会话发请求前由客户端剥除）——子进程若继承未剥 env 会
+ *  unrecognized_model（r50 重跑实锚）。**真 ID 唯一源=_MODEL 剥后缀**；**否决全局去后缀**
+ *  （为子进程兼容牺牲主会话 1M 上下文=本末倒置）；**否决用 _NAME 替代**（展示名非协议值·
+ *  今天恰等于真 ID 是巧合·改名就坏）。**凡 spawn claude 的件统一调用此函数**。
+ *  断言：env 内 model 值含 [ 即 strip（防新后缀形态如 [2M]）。 */
+export function stripModelSuffix(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const KEYS = ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL',
+    'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL'];
+  const out: NodeJS.ProcessEnv = { ...env };
+  for (const k of KEYS) {
+    const v = out[k];
+    if (typeof v !== 'string') continue;
+    if (v.includes('[')) out[k] = v.replace(/\[[^\]]*\]$/, '');   // 断言形：含 [ 即剥末段后缀
+  }
+  return out;
+}
+
 export interface BuildStepResult {
   action: 'built' | 'skipped' | 'guard-rejected';
   reason: string;
   branch?: string;
   build_report_ref?: string;
   stderr_tail?: string;   // DP-009 退修②（CTO 15:27）：guard-rejected 可观测面（r.stderr 尾 500）
+  signal?: string | null; // DP-009 三修②（CTO 15:51:44）：rc=null 定性面（spawnSync signal）
+  error_code?: string;    // DP-009 三修②：spawn 错误码（r.error?.code·ENOENT/ETIMEDOUT 等）
 }
 
 // ── DP-057b 第二批：回退引擎（裁决 §4·采纳态硬前置·CTO 21:27 令可开·21:31 复核三修落定）────
@@ -1247,7 +1267,9 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   // 复核修4：施工代理权限约束（工具白名单+env 白名单——令牌类零透传·非守护进程完整环境）
   const buildEnv: NodeJS.ProcessEnv = {};
   for (const k of BUILD_ENV_ALLOW) if (process.env[k] !== undefined) buildEnv[k] = process.env[k];
-  buildEnv.CLAUDECODE = '';
+  // DP-009 三修①：spawn 前剥 model 后缀（真 ID=_MODEL 剥 [1M] 等·见 stripModelSuffix 注释）
+  const strippedEnv = stripModelSuffix(buildEnv);
+  strippedEnv.CLAUDECODE = '';
   // Windows 下 claude=claude.cmd（spawnSync 裸名对 .cmd ENOENT 实锚修·shell 解析）
   const claudeExe = process.platform === 'win32' ? 'claude.cmd' : 'claude';
   // DP-057b 增项（COS 台账 1281·CTO 08:18 读数）：--allowedTools=免审批白名单**非可用面限制**
@@ -1276,7 +1298,7 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
     // 实锚=面没关死）——strict-mcp-config+空 mcp-config 关全部 MCP（codegraph 只读无害·
     // 但面计数 15≠6·关死为准）
     '--strict-mcp-config', '--mcp-config', emptyMcpPath], {
-    cwd: wtPath, encoding: 'utf8', timeout: BUILD_TIMEOUT_MS, env: buildEnv,
+    cwd: wtPath, encoding: 'utf8', timeout: BUILD_TIMEOUT_MS, env: strippedEnv,
     input: prompt,
     shell: process.platform === 'win32',
   });
@@ -1288,11 +1310,21 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   const changedFiles = (gDiff.stdout || '').split('\n').map((x) => x.trim()).filter(Boolean);
   const sm = (gStat.stdout || '').match(/(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?/);
   const lineDelta = sm ? Number(sm[2] ?? 0) + Number(sm[3] ?? 0) : 0;   // 修7：真行数（+/-合计）
+  // DP-009 三修③（CTO 15:51:44·守卫判定前快照）：build-report.json 存于 worktree·
+  // cleanup-on-exit 会清掉——失败取证冲突修（判前快照到 runDir/evidence-<round>/·清洁规则不触此目录）
+  try {
+    const _brp = path.join(wtPath, 'build-report.json');
+    if (existsSync(_brp) && existsSync(runDir)) {
+      const evDir = path.join(runDir, `evidence-${round}`);
+      mkdirSync(evDir, { recursive: true });
+      copyFileSync(_brp, path.join(evDir, 'build-report.json'));
+    }
+  } catch { /* 证据快照零阻断 */ }
   const guard = buildGuard(changedFiles, lineDelta, path.dirname(wtPath));
   const reportOk = existsSync(path.join(wtPath, 'build-report.json'));
   const result: BuildStepResult = guard.ok && advanced && r.status === 0 && reportOk
     ? { action: 'built', reason: `施工完成（影子态·不采纳——基 ${baseCommit.slice(0, 8)}→${headCommit.slice(0, 8)}·${changedFiles.length} 文件 ${lineDelta} 行）`, branch, build_report_ref: 'build-report.json' }
-    : { action: 'guard-rejected', reason: `施工未过守卫: ${guard.reason}${advanced ? '' : '（提交号未前进=未真施工）'}${reportOk ? '' : '（build-report.json 缺）'} rc=${r.status}`, stderr_tail: String(r.stderr ?? '').slice(-500) };
+    : { action: 'guard-rejected', reason: `施工未过守卫: ${guard.reason}${advanced ? '' : '（提交号未前进=未真施工）'}${reportOk ? '' : '（build-report.json 缺）'} rc=${r.status}`, stderr_tail: String(r.stderr ?? '').slice(-500), signal: r.signal ?? null, error_code: (r.error as NodeJS.ErrnoException | undefined)?.code ?? '' };
   // 三态落运行目录（execution-manifest 补 build_report_ref+步结果+守卫读数）
   try {
     if (existsSync(runDir)) {

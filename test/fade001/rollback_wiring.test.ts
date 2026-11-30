@@ -180,4 +180,12 @@ describe('DP-057b 回退引擎接线级演练', () => {
       delete process.env.TRICO_TC_ROOT;
     } finally { rmSync(td, { recursive: true, force: true }); }
   });
+  it('案E stripModelSuffix：剥 [1m] 后缀/新形态/无后缀不变/四档齐', async () => {
+    const { stripModelSuffix } = await import('../../src/fade001/round_runner.ts');
+    assert.equal(stripModelSuffix({ ANTHROPIC_MODEL: 'deepseek-flash[1m]' }).ANTHROPIC_MODEL, 'deepseek-flash', '[1m] 剥');
+    assert.equal(stripModelSuffix({ ANTHROPIC_MODEL: 'glm-5.3-flash[2M]' }).ANTHROPIC_MODEL, 'glm-5.3-flash', '新后缀形态断言剥');
+    assert.equal(stripModelSuffix({ ANTHROPIC_MODEL: 'glm-5.3-flash' }).ANTHROPIC_MODEL, 'glm-5.3-flash', '无后缀不变');
+    const o = stripModelSuffix({ ANTHROPIC_DEFAULT_OPUS_MODEL: 'a[1m]', ANTHROPIC_DEFAULT_SONNET_MODEL: 'b[1M]', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'c[1m]', ANTHROPIC_DEFAULT_FABLE_MODEL: 'd[1m]' });
+    assert.equal(o.ANTHROPIC_DEFAULT_OPUS_MODEL + o.ANTHROPIC_DEFAULT_SONNET_MODEL + o.ANTHROPIC_DEFAULT_HAIKU_MODEL + o.ANTHROPIC_DEFAULT_FABLE_MODEL, 'abcd', '四档齐剥');
+  });
 });

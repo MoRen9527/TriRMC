@@ -1289,6 +1289,16 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   // DP-009 三修①：spawn 前剥 model 后缀（真 ID=_MODEL 剥 [1M] 等·见 stripModelSuffix 注释）
   const strippedEnv = stripModelSuffix(buildEnv);
   strippedEnv.CLAUDECODE = '';
+  // DP-057b 增项（COS 台账 1281·CTO 08:18 读数）：工具面真限定三件（--tools 最小集/
+  // --disallowedTools 排除/--settings deny 规则）——**设置件定义补齐**（21:31 前替换时漏保留·实锚修）
+  const buildSettings = {
+    permissions: { deny: ['Bash(git push:*)', 'Bash(git merge:*)', 'Bash(git remote:*)',
+      'Bash(git fetch:*)', 'Bash(git pull:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'WebFetch', 'WebSearch'] },
+  };
+  const settingsPath = path.join(wtPath, 'build-settings.json');
+  const emptyMcpPath = path.join(wtPath, 'empty-mcp.json').replace(/\\/g, '/');
+  writeFileSync(emptyMcpPath, JSON.stringify({ mcpServers: {} }, null, 2) + '\n', 'utf8');
+  writeFileSync(settingsPath, JSON.stringify(buildSettings, null, 2) + '\n', 'utf8');
   // DP-20261130-012（CTO 21:25 方案 TMV 61e70aaf2）:施工代理走抽象层 build_agent——
   // env FADE_BUILD_AGENT=claude|dsh（缺省 claude=现行为不动）·四约束/守卫/report 零改
   const _agent = getBuildAgent();

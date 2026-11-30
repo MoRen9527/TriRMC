@@ -73,8 +73,18 @@ export const dshAgent: BuildAgent = {
   run(spec: BuildAgentSpec): BuildAgentRun {
     const bin = process.env.TRIRMC_DSH_BIN || 'dsh';
     const profile = process.env.TRIRMC_DSH_PROFILE || 'fade-build';   // CTO 21:31 定稿：缺省 fade-build（SDE 建·河源）
+    // P1 第四件（BOD 2026-11-30 23:05·CTO 复核面）：egress allowlist 代理注入——河源
+    // /home/fleet/dsh-egress-proxy.js（127.0.0.1:8899·CONNECT-only·白名单 api.deepseek.com/
+    // open.bigmodel.cn/registry.npmjs.org/pypi.org/files.pythonhosted.org·审计 dsh-egress-audit.log）。
+    // NO_PROXY 置空=不豁免任何域（模型域也走代理受白名单约束）。只动本分支·claudeAgent 零改。
+    const dshEnv: NodeJS.ProcessEnv = {
+      ...spec.env,
+      HTTP_PROXY: 'http://127.0.0.1:8899',
+      HTTPS_PROXY: 'http://127.0.0.1:8899',
+      NO_PROXY: '',
+    };
     const r = spawnSync(bin, ['--profile', profile, '--json', '-'], {
-      cwd: spec.cwd, encoding: 'utf8', timeout: spec.timeoutMs, env: spec.env,
+      cwd: spec.cwd, encoding: 'utf8', timeout: spec.timeoutMs, env: dshEnv,
       maxBuffer: spec.maxBuffer,
       input: spec.prompt,        // prompt 全走 stdin（`-`）
       shell: process.platform === 'win32',

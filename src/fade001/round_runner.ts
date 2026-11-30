@@ -1249,8 +1249,21 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   buildEnv.CLAUDECODE = '';
   // Windows 下 claude=claude.cmd（spawnSync 裸名对 .cmd ENOENT 实锚修·shell 解析）
   const claudeExe = process.platform === 'win32' ? 'claude.cmd' : 'claude';
+  // DP-057b 增项（COS 台账 1281·CTO 08:18 读数）：--allowedTools=免审批白名单**非可用面限制**
+  // （代理 26 工具全开·bypassPermissions 可 git push）→ 工具面真限定三件：
+  // ① --tools 最小集（6 件施工所需·砍 20 件网络/工作树/计划类）② --disallowedTools 排除
+  // 网络/工作树类 ③ --settings deny 规则（git push/merge/remote/网络 curl 执行前拒·非守卫事后判）
+  const buildSettings = {
+    permissions: { deny: ['Bash(git push:*)', 'Bash(git merge:*)', 'Bash(git remote:*)',
+      'Bash(git fetch:*)', 'Bash(git pull:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'WebFetch', 'WebSearch'] },
+  };
+  const settingsPath = path.join(wtPath, 'build-settings.json');
+  writeFileSync(settingsPath, JSON.stringify(buildSettings, null, 2) + '\n', 'utf8');
   // 长提示经 **stdin** 喂（-p 无提示参=读 stdin）——巨长多行 CJK 提示过 cmd shell argv 会断裂（实锚）
   const r = spawnSync(claudeExe, ['-p', '--output-format', 'json', '--max-turns', '40',
+    '--tools', 'Read,Edit,Write,Glob,Grep,Bash',
+    '--disallowedTools', 'WebFetch,WebSearch,NotebookEdit,EnterWorktree,ExitWorktree,Monitor,PushNotification',
+    '--settings', settingsPath.replace(/\\/g, '/'),
     '--allowedTools', BUILD_ALLOWED_TOOLS.join(','),
     // 无头会话工具放行（隔离 worktree+白名单双约束下·无头无交互审批面——CTO run-v3 同形）
     '--dangerously-skip-permissions'], {

@@ -207,15 +207,15 @@ describe('DP-057b 回退引擎接线级演练', () => {
       const _crlf = String.fromCharCode(13) + String.fromCharCode(10);
       const stubLines = ['@echo off', 'echo ARGS %*', 'findstr /R "." > "' + td + '\\stdin.txt"', 'exit /b 7'];
       writeFileSync(stub, stubLines.join(_crlf) + _crlf);
-      process.env.FADE_DSH_BIN = stub; process.env.FADE_DSH_PROFILE = 'headless';
+      process.env.TRIRMC_DSH_BIN = stub; process.env.TRIRMC_DSH_PROFILE = 'fade-build';
       try {
         const r = dshAgent.run({ prompt: 'hello-prompt-xyz', cwd: td, env: process.env, timeoutMs: 30000,
           maxBuffer: 4 * 1024 * 1024, maxTurns: 1, allowedTools: [], disallowedTools: [], tools: [],
           model: '', settingsPath: '', mcpConfigPath: '' });
         assert.equal(r.status, 7, 'rc 透传（桩 exit 7）');
-        assert.ok(r.stdout.includes('--profile headless --json -'), 'dsh 参数形对');
+        assert.ok(r.stdout.includes('--profile fade-build --json -'), 'dsh 参数形对（缺省 profile=fade-build）');
         assert.ok(readFileSync(path.join(td, 'stdin.txt'), 'utf8').includes('hello-prompt-xyz'), 'stdin 喂 prompt');
-      } finally { delete process.env.FADE_DSH_BIN; delete process.env.FADE_DSH_PROFILE; }
+      } finally { delete process.env.TRIRMC_DSH_BIN; delete process.env.TRIRMC_DSH_PROFILE; }
     } finally { rmSync(td, { recursive: true, force: true }); }
   });
 });

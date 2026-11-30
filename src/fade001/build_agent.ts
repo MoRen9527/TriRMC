@@ -64,15 +64,15 @@ export const claudeAgent: BuildAgent = {
   },
 };
 
-/** dsh 形（headless CLI·零凭据面）：`dsh --profile <p> --json -`·stdin 喂 prompt。
+/** dsh 形（headless CLI·零凭据面）：`dsh --profile <p> --json -`（TRIRMC_DSH_PROFILE 缺省 fade-build·TRIRMC_DSH_BIN 缺省 dsh）·stdin 喂 prompt。
  *  权限面缺口（如实）：claude 形的 --tools/--allowedTools/--disallowedTools/--settings deny 在
  *  dsh 形无对应 CLI——迁 fade-build profile（SDE 建·禁网与否由 profile 能力定·缺口报 CTO）。
  *  --session-id 不用（每次新会话·防跨轮串态·CTO §四.3）。 */
 export const dshAgent: BuildAgent = {
   name: 'dsh',
   run(spec: BuildAgentSpec): BuildAgentRun {
-    const bin = process.env.FADE_DSH_BIN || 'dsh';
-    const profile = process.env.FADE_DSH_PROFILE || 'headless';
+    const bin = process.env.TRIRMC_DSH_BIN || 'dsh';
+    const profile = process.env.TRIRMC_DSH_PROFILE || 'fade-build';   // CTO 21:31 定稿：缺省 fade-build（SDE 建·河源）
     const r = spawnSync(bin, ['--profile', profile, '--json', '-'], {
       cwd: spec.cwd, encoding: 'utf8', timeout: spec.timeoutMs, env: spec.env,
       maxBuffer: spec.maxBuffer,

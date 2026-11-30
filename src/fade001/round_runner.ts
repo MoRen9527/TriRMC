@@ -495,6 +495,7 @@ export function computeJointGrade(jr: unknown): JointGrade {
 export { fingerprintBytes, charterGateCheck } from './charter_fingerprint.js';
 import { charterGateCheck } from './charter_fingerprint.js';
 import type { CharterGateCode } from './charter_fingerprint.js';
+import { getBuildAgent, type BuildAgentSpec } from './build_agent.js';
 
 /** 兼容封装：从盘件路径跑全序门（规范 v1.1·指纹=唯一内容绑定）。commit/
  *  contentSha16 两形参降信息字段**不判**（门从盘件内嵌 cao_approval 取指纹）——

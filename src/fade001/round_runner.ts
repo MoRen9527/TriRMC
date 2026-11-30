@@ -183,6 +183,8 @@ export interface RunnerState {
   build_fail_streak?: number;              // 连续施工致败计数（回退不计入熔断轮次但要计数〔§4〕）
   build_rollback_pending?: boolean;        // 上轮施工待回退（未消化不叠新施工〔触发三条件③〕）
   last_build_branch?: string | null;       // 最近施工分支（回退一代定位锚）
+  last_build_base?: string | null;         // 施工前基线（回退引擎定位锚·复核修2——运行期一直有赋值/读取·接口此前未声明=tsc 类型沉默实锚）
+  last_build_adopt?: boolean | null;       // 分支产出时采纳态（回退门控比对·CTO ④——同上补声明）
   last_build_round?: number | null;        // DP-058-1 补③：候选产出轮（审计锚·清零判定不比较〔CTO 补勘正二〕）
   build_wait_rounds?: number | null;       // DP-058-1 补②（r7 形）：字段 retired=置 null 释放形（waiting 取消·CTO 02:28 改判）
   prev_joint_avg?: number | null;          // 上一轮联审两对象均分（回退引擎回落判定基准）
@@ -1178,6 +1180,15 @@ export function buildGuard(changedFiles: string[], lineDelta: number, tcRoot: Pa
 }
 
 /** DP-057b 主步：链外独立施工步（触发三条件→隔离施工→守卫→留痕三态落运行目录） */
+/** 修乙（CTO 20:59）：条目施工提示读取——build_hint 优先·fallback target（只此两键·禁猜其他·
+ *  双缺=空串→跳过）。导出供断言测试。 */
+export function buildHintOf(it: Record<string, unknown>): string {
+  const h = it[BUILD_TARGET_HINT_KEY];
+  if (typeof h === 'string' && h.trim()) return h;
+  const t = it.target;
+  return typeof t === 'string' && t.trim() ? t : '';
+}
+
 export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params: RoundParams, runDir: string, charterOverride?: string, outsideLoop?: boolean, itemsRange?: string): Promise<BuildStepResult> {
   const flag = readFlag(io).flag;
   // 复核修2：消费对象=**签过的暂存件**（charterOverride 显式或按运行号到暂存束取签过件·先拉取再过门）
@@ -1249,8 +1260,11 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
     const mR = itemsRange.match(/^(\d+)-(\d+)$/);
     if (mR) scoped = items.slice(Number(mR[1]) - 1, Number(mR[2]));
   }
-  const buildable = scoped.filter((it) => typeof it[BUILD_TARGET_HINT_KEY] === 'string' && String(it[BUILD_TARGET_HINT_KEY]).trim());
-  if (!buildable.length) return { action: 'skipped', reason: '任务书条目零 build_hint（无提示不猜·跳过）' };
+  // 修乙（CTO 20:59）：build_hint 读法 fallback target——库内版签批件 0 build_hint·
+  // target 74/74 全有（语义=目标工件路径）·只 fallback target 禁猜其他字段（守无提示不猜）；
+  // 双缺=跳过（buildable 空→skipped 不动）。读取逻辑=buildHintOf（模块级·供断言测试）
+  const buildable = scoped.filter((it) => buildHintOf(it).trim() !== '');
+  if (!buildable.length) return { action: 'skipped', reason: '任务书条目零 build_hint 且零 target（无提示不猜·跳过）' };
   // 河源运行目录路径→开发区工作树路径映射（过渡形：hint 全为 /srv/fleet 绝对路径·
   // worktree=同构仓检出——代理在 worktree 内按映射路径可真改。根治=生成器出模板形+仓内相对 hint）
   const wtPosix = wtPath.replace(/\\/g, '/');
@@ -1259,7 +1273,7 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
     .replace(/\/srv\/fleet\/TriCompany/g, wtPosix)
     .replace(/\/srv\/fleet\/TriMetaverse/g, tmvPosix);
   const itemLines = buildable.map((it, i) =>
-    `${i + 1}. [${String(it.opinion_id ?? '?')}] ${String(it.title ?? '')}\n   目标提示(${BUILD_TARGET_HINT_KEY}): ${pathMap(String(it[BUILD_TARGET_HINT_KEY]))}\n   change: ${pathMap(String(it.change ?? ''))}\n   verify: ${pathMap(String(it.verify ?? ''))}\n   rollback: ${pathMap(String(it.rollback ?? ''))}`).join('\n');
+    `${i + 1}. [${String(it.opinion_id ?? '?')}] ${String(it.title ?? '')}\n   目标提示(${BUILD_TARGET_HINT_KEY}): ${pathMap(buildHintOf(it))}\n   change: ${pathMap(String(it.change ?? ''))}\n   verify: ${pathMap(String(it.verify ?? ''))}\n   rollback: ${pathMap(String(it.rollback ?? ''))}`).join('\n');
   const prompt = [
     '你是 fade-001 施工代理（DP-057b·隔离工作树无头会话）。逐条完成下列任务书条目的代码改动。',
     `硬约束五条：①**先**写 build-report.json 骨架（items 全量 done=false 先行落盘）·每完成一条即时更新；②每条完成后立即 git add -A && git commit——未 commit=该条未完成；③路径白名单=${BUILD_PATH_WHITELIST.join('、')}（越界=整轮作废）；④冻结清单零触=${BUILD_FROZEN_PREFIXES.join('、')}；⑤体量上限 ≤${BUILD_MAX_FILES} 文件 · ${BUILD_MAX_LINES} 行 · 只提交到当前分支（禁止 merge/push）。`,

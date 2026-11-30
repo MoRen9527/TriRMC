@@ -188,4 +188,11 @@ describe('DP-057b 回退引擎接线级演练', () => {
     const o = stripModelSuffix({ ANTHROPIC_DEFAULT_OPUS_MODEL: 'a[1m]', ANTHROPIC_DEFAULT_SONNET_MODEL: 'b[1M]', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'c[1m]', ANTHROPIC_DEFAULT_FABLE_MODEL: 'd[1m]' });
     assert.equal(o.ANTHROPIC_DEFAULT_OPUS_MODEL + o.ANTHROPIC_DEFAULT_SONNET_MODEL + o.ANTHROPIC_DEFAULT_HAIKU_MODEL + o.ANTHROPIC_DEFAULT_FABLE_MODEL, 'abcd', '四档齐剥');
   });
+  it('案F buildHintOf：hint 优先/target fallback/双缺空（修乙断言·CTO 20:59）', async () => {
+    const { buildHintOf } = await import('../../src/fade001/round_runner.ts');
+    assert.equal(buildHintOf({ build_hint: 'runtime/cognition/x.py', target: 'other' }), 'runtime/cognition/x.py', 'hint 优先');
+    assert.equal(buildHintOf({ target: 'runtime/cognition/y.py' }), 'runtime/cognition/y.py', 'target fallback（库内版签批件形）');
+    assert.equal(buildHintOf({}), '', '双缺=空→跳过');
+    assert.equal(buildHintOf({ build_hint: '   ', target: 'a.py' }), 'a.py', 'hint 空白=fallback target');
+  });
 });

@@ -1266,7 +1266,11 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
     '--settings', settingsPath.replace(/\\/g, '/'),
     '--allowedTools', BUILD_ALLOWED_TOOLS.join(','),
     // 无头会话工具放行（隔离 worktree+白名单双约束下·无头无交互审批面——CTO run-v3 同形）
-    '--dangerously-skip-permissions'], {
+    '--dangerously-skip-permissions',
+    // CTO 复核一补（08:53）：--tools 只管内建 6 件·MCP servers 照常加载（codegraph 9 件
+    // 实锚=面没关死）——strict-mcp-config+空 mcp-config 关全部 MCP（codegraph 只读无害·
+    // 但面计数 15≠6·关死为准）
+    '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'], {
     cwd: wtPath, encoding: 'utf8', timeout: BUILD_TIMEOUT_MS, env: buildEnv,
     input: prompt,
     shell: process.platform === 'win32',

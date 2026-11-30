@@ -1258,10 +1258,10 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
     `${i + 1}. [${String(it.opinion_id ?? '?')}] ${String(it.title ?? '')}\n   目标提示(${BUILD_TARGET_HINT_KEY}): ${pathMap(String(it[BUILD_TARGET_HINT_KEY]))}\n   change: ${pathMap(String(it.change ?? ''))}\n   verify: ${pathMap(String(it.verify ?? ''))}\n   rollback: ${pathMap(String(it.rollback ?? ''))}`).join('\n');
   const prompt = [
     '你是 fade-001 施工代理（DP-057b·隔离工作树无头会话）。逐条完成下列任务书条目的代码改动。',
-    `硬约束四条：①路径白名单=${BUILD_PATH_WHITELIST.join('、')}（越界=整轮作废）②冻结清单零触=${BUILD_FROZEN_PREFIXES.join('、')}③体量上限 ≤${BUILD_MAX_FILES} 文件 · ${BUILD_MAX_LINES} 行④只提交到当前分支（禁止 merge/push）。`,
+    `硬约束五条：①build-report.json 写完立即 git add -A && git commit -m "build: <run_id>"——未 commit=任务未完成（最高优先·上轮失败直接落点）②路径白名单=${BUILD_PATH_WHITELIST.join('、')}（越界=整轮作废）③冻结清单零触=${BUILD_FROZEN_PREFIXES.join('、')}④体量上限 ≤${BUILD_MAX_FILES} 文件 · ${BUILD_MAX_LINES} 行⑤只提交到当前分支（禁止 merge/push）。`,
     '产出：每条要么有对应提交，要么在 build-report.json 明示不做理由；映射不到的条目原样标注。',
     'build-report.json 落仓库根：{items:[{opinion_id,done:boolean,files:[],selftest:string,skip_reason?}],totals:{files,lines}}。',
-    '完成后 git add -A && git commit -m "build: <run_id>"。',
+    '（commit 已提为硬约束①·此处不再重复）',
     '任务书条目：', itemLines,
   ].join('\n');
   // 复核修4：施工代理权限约束（工具白名单+env 白名单——令牌类零透传·非守护进程完整环境）

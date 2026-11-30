@@ -1167,6 +1167,9 @@ export function buildGuard(changedFiles: string[], lineDelta: number, tcRoot: Pa
   };
   for (const f of changedFiles) {
     const norm = normalize(f);
+    // DP-009 五轮实锚（CTO 16:47 前·代理真提交后被误拒）：build-report.json=任务书强制
+    // 产物（落仓根）·非施工改动——白名单/冻结之外豁免（其余路径照判）
+    if (norm === 'TriCompany/build-report.json') continue;
     if (BUILD_FROZEN_PREFIXES.some((p) => norm === p || norm.startsWith(p))) return { ok: false, reason: `碰冻结清单：${norm}（整轮施工作废）` };
     const inWl = BUILD_PATH_WHITELIST.some((p) => norm.startsWith(p));
     if (!inWl) return { ok: false, reason: `路径越白名单：${norm}` };

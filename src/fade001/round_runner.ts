@@ -407,7 +407,41 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
   // 首轮知情停点消费面（resume_stage 续跑边·pending-retry 轮下轮=--resume-stage 7 形）
   const resumeStage = st.resume_stage ?? null;
 
+  let _returnConsumed = false;
   for (;;) { // while True（D1 §一）
+    // ── 债①（CTO 2025-12-02 05:07 增量单·§一.3-3 机械形）：回给程序点承载面──────────────
+    // 起跑前断言：runDir/closeout.json（COS 收口产物）存在且 overall=ready → 断言候选三件齐
+    // （candidate_branch/base_sha/run_id）——缺=拒点火 fail-closed+journal candidate_three_missing。
+    // 通过+首次消费 → flag==='test' 时 evolve_attempts+1+journal evolve_attempt（原 loop 内
+    // built 面语义复原·防 8 次上限规则静默退化）。_returnConsumed 保同 run 内幂等。
+    if (!_returnConsumed) {
+      const _coPath = path.join(String(params.runDir ?? ''), 'closeout.json');
+      if (existsSync(_coPath)) {
+        try {
+          const _co = JSON.parse(readFileSync(_coPath, 'utf8')) as Record<string, unknown>;
+          if (String(_co.overall ?? '') === 'ready') {
+            _returnConsumed = true;
+            const _cand = ((_co.candidate ?? {}) as Record<string, unknown>);
+            const _three = [String(_cand.candidate_branch ?? ''), String(_cand.base_sha ?? ''), String(_cand.run_id ?? '')];
+            if (_three.some((v) => !v)) {
+              appendStateJournal(String(params.runDir ?? ''), { event: 'candidate_three_missing', candidate: _cand });
+              return { exit: { kind: 'failed', detail: 'candidate_three_missing（回给程序点三件不齐·拒点火 fail-closed）' }, rounds_run: rounds, rounds_started: roundsStarted, final_state: st };
+            }
+            if (readFlag(io).flag === 'test') {
+              const _from = st.evolve_attempts ?? 0;
+              st.evolve_attempts = _from + 1;
+              appendStateJournal(String(params.runDir ?? ''), {
+                event: 'evolve_attempt', from: _from, to: st.evolve_attempts,
+                attempts: st.evolve_attempts, grade: st.prev_joint_avg ?? null,
+                via: 'return_point', candidate_branch: _three[0],
+              });
+              writeRunnerState(io, st);
+            }
+            appendStateJournal(String(params.runDir ?? ''), { event: 'return_point_consumed', candidate_branch: _three[0], base_sha: _three[1], run_id: _three[2] });
+          }
+        } catch { /* closeout 读败零阻断（留痕不阻轮） */ }
+      }
+    }
     // V2a（CTO 2026-12-01 21:26 裁·双面同写）：轮首基线对表 flag.json vs runner-state.flag_state——
     // 不等→journal state_face_divergence_baseline+**以 flag.json（值席面）为准**同步续跑
     {

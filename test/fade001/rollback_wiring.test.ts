@@ -408,4 +408,34 @@ describe('DP-057b 回退引擎接线级演练', () => {
       assert.equal(st.flag_state, 'test', '以 flag.json 为准');
     } finally { rmSync(td, { recursive: true, force: true }); }
   });
+  it('案P 债①回给程序点：三件缺=拒点火 fail-closed／齐件+test=evolve+1／debug 不计数', async () => {
+    const { runLoop } = await import('../../src/fade001/round_runner.ts');
+    const td = mkdtempSync(path.join(tmpdir(), 'rp-'));
+    try {
+      const runDir = path.join(td, 'run'); mkdirSync(runDir, { recursive: true });
+      const queueRoot = path.join(td, 'q'); mkdirSync(path.join(queueRoot, 'state'), { recursive: true });
+      writeFileSync(path.join(queueRoot, 'state', 'flag.json'), JSON.stringify({ flag: 'test' }));
+      // ①缺件拒：closeout ready 但 candidate 缺 run_id
+      writeFileSync(path.join(runDir, 'closeout.json'), JSON.stringify({ overall: 'ready', candidate: { candidate_branch: 'b1', base_sha: 'abc' } }));
+      let calls = 0;
+      const io = { queueRoot, nowIso: () => 't', chainRunner: { run: async () => { calls += 1; return { ok: true, run_dir: runDir, aggregate: { verdict: 'continue' } }; } } } as never;
+      const out1 = await runLoop(io, { params: { run_id: 'rp1', runDir } } as never);
+      assert.strictEqual(out1.exit?.kind, 'failed');
+      assert.ok(String(out1.exit?.detail).includes('candidate_three_missing'));
+      assert.equal(calls, 0, '缺件=零链跑（拒点火）');
+      // ②齐件+test=evolve+1
+      writeFileSync(path.join(runDir, 'closeout.json'), JSON.stringify({ overall: 'ready', candidate: { candidate_branch: 'b1', base_sha: 'abc', run_id: 'rp1' } }));
+      const out2 = await runLoop(io, { params: { run_id: 'rp2', runDir } } as never);
+      const st2 = JSON.parse(readFileSync(path.join(queueRoot, 'state', 'runner-state.json'), 'utf8'));
+      assert.ok((st2.evolve_attempts ?? 0) >= 1, '齐件+test=evolve 计数+1');
+      // ③debug 不计数（新 runDir 防 _returnConsumed 幂等）
+      const runDir3 = path.join(td, 'run3'); mkdirSync(runDir3, { recursive: true });
+      writeFileSync(path.join(runDir3, 'closeout.json'), JSON.stringify({ overall: 'ready', candidate: { candidate_branch: 'b2', base_sha: 'def', run_id: 'rp3' } }));
+      writeFileSync(path.join(queueRoot, 'state', 'flag.json'), JSON.stringify({ flag: 'debug' }));
+      writeFileSync(path.join(queueRoot, 'state', 'runner-state.json'), JSON.stringify({ round_count: 0, resume_stage: null, flag_state: 'debug', evolve_attempts: 0 }));
+      await runLoop(io, { params: { run_id: 'rp3', runDir: runDir3 } } as never);
+      const st3 = JSON.parse(readFileSync(path.join(queueRoot, 'state', 'runner-state.json'), 'utf8'));
+      assert.equal(st3.evolve_attempts ?? 0, 0, 'debug 态不计数');
+    } finally { rmSync(td, { recursive: true, force: true }); }
+  });
 });

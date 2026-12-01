@@ -295,4 +295,19 @@ describe('DP-057b 回退引擎接线级演练', () => {
       assert.ok(!existsSync(jp), '有件=零 journal（走施工/等签面）');
     } finally { rmSync(td, { recursive: true, force: true }); }
   });
+  it('案L DP-016-4 synthetic 三限定：标记/双前置门拒/文件名前缀（五形·九案零改）', async () => {
+    const { adoptScoreGate, syntheticFileName } = await import('../../src/fade001/round_runner.ts');
+    // ① grade 缺→grade_absent
+    assert.equal(adoptScoreGate(null).code, 'grade_absent');
+    // ② 双维不齐→grade_absent
+    assert.equal(adoptScoreGate({ a: 88, b: null }).code, 'grade_absent');
+    // ③ synthetic 兜底→grade_synthetic_not_adoptable（核心限定）
+    const t3 = adoptScoreGate({ a: 88, b: 79, source: 'synthetic' });
+    assert.equal(t3.ok, false); assert.equal(t3.code, 'grade_synthetic_not_adoptable');
+    // ④ 真联审 grade→ok
+    assert.equal(adoptScoreGate({ a: 95, b: 96, source: 'joint' }).ok, true);
+    // ⑤ synthetic-* 文件名前缀
+    assert.ok(syntheticFileName('grade', '2026-12-01T13:36:00Z').startsWith('synthetic-grade-'));
+    assert.ok(syntheticFileName('grade', '2026-12-01T13:36:00Z').endsWith('.json'));
+  });
 });

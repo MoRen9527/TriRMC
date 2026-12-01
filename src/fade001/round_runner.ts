@@ -1274,6 +1274,38 @@ export async function maybeAutogenDraft(io: RoundRunnerIo, st: RunnerState, para
   }
 }
 
+// ── DP-016-4（CEO 2026-12-01 13:36 批·P3 synthetic 兜底·三限定）──────────────
+// 背景：本地联审七席 absent（dsh 缺失·台账 1341/1342）→ synthetic 兜底分可能流入采纳门。
+// 三限定：①grade.source="synthetic" 标记（类型面）②双前置门对 synthetic 拒
+// （code=grade_synthetic_not_adoptable）③synthetic-* 文件名前缀（产物可辨）。
+// 纯新增拒因·既有九案（C4-b 九案+L2-1）零改。
+
+/** grade 来源标记：真联审="joint"；兜底="synthetic"（不可采纳）。 */
+export interface GradeSourceMark {
+  a?: number | null;
+  b?: number | null;
+  source?: 'joint' | 'synthetic' | string;
+}
+
+/** 双前置门的评分面对 synthetic 拒（DP-016-4 ②）：a/b 非 null 且在位≠synthetic 才可采纳。
+ *  grade_absent=缺分；grade_synthetic_not_adoptable=兜底分（须真联审 grade）。 */
+export function adoptScoreGate(grade: GradeSourceMark | null): { ok: boolean; code?: string; detail?: string } {
+  if (!grade) return { ok: false, code: 'grade_absent', detail: 'grade 缺（双前置门·评分不在位）' };
+  if (typeof grade.a !== 'number' || typeof grade.b !== 'number') {
+    return { ok: false, code: 'grade_absent', detail: `a=${String(grade.a)} b=${String(grade.b)}（须双维非 null）` };
+  }
+  if (String(grade.source ?? '') === 'synthetic') {
+    return { ok: false, code: 'grade_synthetic_not_adoptable', detail: 'synthetic 兜底分不可采纳（须真联审 grade·a/b 非 null 且 source=joint）' };
+  }
+  return { ok: true };
+}
+
+/** synthetic 产物文件名前缀（DP-016-4 ③）：兜底产物可辨（synthetic-<kind>-<ts>.json）。 */
+export function syntheticFileName(kind: string, ts: string): string {
+  const safe = ts.replace(/[-:.]/g, '');
+  return `synthetic-${kind}-${safe}.json`;
+}
+
 export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params: RoundParams, runDir: string, charterOverride?: string, outsideLoop?: boolean, itemsRange?: string): Promise<BuildStepResult> {
   const flag = readFlag(io).flag;
   // 复核修2：消费对象=**签过的暂存件**（charterOverride 显式或按运行号到暂存束取签过件·先拉取再过门）

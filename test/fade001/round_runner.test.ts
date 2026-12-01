@@ -14,7 +14,7 @@ import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, mkdirSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
-  runLoop, readFlag, setFlag, readRunnerState, writeRunnerState, runJointReviewHook, computeJointGrade, ensureFlagInit,
+  runLoop, readFlag, setFlag, readRunnerState, writeRunnerState, runJointReviewHook, computeJointGrade, ensureFlagInit, runCharterBuild,
   nextFlagEdge, flagApprovalOwner, tryCharterHook, tryCharterMount,
   FUSE_MAX_ROUNDS, EXIT_GATE, RESUME_STAGE_RETRY,
   type RoundRunnerIo, type ChainRunner, type RunResult, type RoundParams,
@@ -119,10 +119,11 @@ describe('F-2 四支路由', () => {
     const { runner, calls } = makeRunner([{ verdict: 'continue' }, { verdict: 'continue' }, { verdict: 'loop_exit' }]);
     const out = await runLoop(makeIo(root, runner), { params: { run_id: 'a1' } });
     assert.strictEqual(out.exit?.kind, 'prod');
-    // rounds_run 语义=完成迭代数（rounds+=1 在轮毕·EXIT return 轮不计）——照铸形
-    assert.strictEqual(out.rounds_run, 2);
-    assert.strictEqual(readRunnerState(makeIo(root, runner)).round_count, 2);  // EXIT 轮 count 零增（判序在增前）
-    assert.strictEqual(calls.length, 3);           // 发起链跑 3 次·完成迭代 2 轮
+    // b 修后语义（CTO 18:22 施工单）：test 态 EXIT defer 一轮——轮1/2 continue·轮3 loop_exit
+    // →pending（轮3 完成·施工步可达）→轮4 起始应用→prod（轮4 不跑链·不计 rounds）
+    assert.strictEqual(out.rounds_run, 3);
+    assert.strictEqual(readRunnerState(makeIo(root, runner)).round_count, 3);
+    assert.strictEqual(calls.length, 3);           // 发起链跑 3 次·完成迭代 3 轮
   });
   it('DP-009 #16 runId 贯穿轮层：链层 params.run_id→runner-state.run_id', async () => {
     seedFlag({ flag: 'debug', authority_ref: 'CEO令:x' });
@@ -239,7 +240,7 @@ test('DP-027 ⓑ M9 三态：test 熔断 / debug 不熔断 / prod 拦截', async
     assert.strictEqual(out.exit?.kind, 'prod');
     const vol = readFlagVol();
     assert.strictEqual(vol.flag, 'prod');
-    assert.strictEqual(vol.authority_ref, 'run:rd-exit');   // sanctioned 边 ref 可溯
+    assert.strictEqual(vol.authority_ref, 'run:rd-exit');   // debug 态立即边（sanctioned 边 ref 可溯）
   });
 });
 
@@ -384,7 +385,7 @@ describe('F-3 程序自动边唯一性', () => {
     // 全程唯一 flag 写=EXIT 轮一笔（轮 1 continue 零写·flag.json 若存在只可能来自 EXIT）
     const vol = readFlagVol();
     assert.strictEqual(vol.flag, 'prod');
-    assert.strictEqual(vol.authority_ref, 'run:rd-u1');
+    assert.strictEqual(vol.authority_ref, 'auto:s7:S7-test-to-prod');   // b 修后应用点形
     assert.strictEqual(vol.switched_at, NOW);
   });
   it(`F-3b EXIT_GATE 值面=${EXIT_GATE}（唯一程序边线值定谳）`, () => {
@@ -648,14 +649,24 @@ test('P4 挂载 choreography（CTO 裁第三形）：批准后挂树复制形/�
   try {
     const io = makeIo(root, makeRunner([]), undefined);
     const st: any = { round_count: 1 };
-    const params = { run_id: 'm1', runDir, tmvRoot: tmv, fromWeek: '2026-W47' };
+    const params = { run_id: 'm1', runDir, tmvRoot: tmv, fromWeek: '2026-W47', toWeek: '2026-W47' };   // R3：挂载/staging 取 toWeek 长格式
     // no-op：无 pending ref
     await tryCharterMount(io, st, params);
     assert.equal(st.charter_approval, undefined);
-    // 挂载：有 ref（复制形+周目录）
+    // 挂载：有 ref（复制形+周目录）——charter=签批后形态（批准块+规范化指纹·段三过门才暴露）
     const charter = path.join(runDir, 'charter-x.json');
-    writeFileSync(charter, '{"k":1}');
+    const { charterGateCheck, fingerprintBytes } = await import('../../src/fade001/charter_fingerprint.ts');
+    const baseDoc = { k: 1, cao_approval: { approved: true, approver: 'CAO', approved_at: 't', commit: '', content_sha256_16: '' } };
+    const fp = fingerprintBytes(Buffer.from(JSON.stringify(baseDoc, null, 2) + '\n', 'utf8'))[0];
+    baseDoc.cao_approval.content_sha256_16 = fp;
+    writeFileSync(charter, JSON.stringify(baseDoc, null, 2) + '\n', 'utf8');
+    assert.equal(charterGateCheck(readFileSync(charter)).code, 'PASS', 'fixture 自证=过门形态');
     st.pending_charter_ref = charter;
+    // R5（CTO 施工单）：消费方在位断言——造 cogDir+charter_pickup.py（不存在=不挂是设计）
+    const cogDir = mkdtempSync(path.join(tmpdir(), 'rr-cog-'));
+    writeFileSync(path.join(cogDir, 'charter_pickup.py'), '');
+    const _oldCog = process.env.TRICO_COGNITION_DIR;
+    process.env.TRICO_COGNITION_DIR = cogDir;
     st.charter_approval = 'CEO';  // 待批态
     const mErrs: string[] = [];
     const oErr = console.error;
@@ -954,8 +965,14 @@ test('§七 五案：迁移表四态 + 人工无卷违例', async () => {
   assert.equal(nextStateTransition('test', { a: 95.1, b: 95.1 })?.to, 'prod');
   assert.equal(nextStateTransition('prod', { a: 95, b: 94 })?.rule, 'S7-prod-to-test');
   assert.equal(nextStateTransition('prod', { a: 96, b: 96 }), null);
-  assert.equal(nextStateTransition('test', { a: null, b: null, failStreak: 3 })?.rule, 'S7-test-to-debug');
+  // S7-ab 修（CTO 18:22 施工单②）：旧 failStreak 面规则废用→null；新规则直取 a/b 连续 N 轮
+  assert.equal(nextStateTransition('test', { a: null, b: null, failStreak: 3 }), null);
   assert.equal(nextStateTransition('test', { a: null, b: null, failStreak: 2 }), null);
+  assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 8, onlineQualified: true })?.rule, 'S7-test-to-debug-ab');
+  assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 7, onlineQualified: true }), null);
+  // N 落实形（CTO 21:47）：N=onlineQualified?8:2——未上线（false/缺）→2 轮即转；上线→8 轮
+  assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 2, onlineQualified: false })?.rule, 'S7-test-to-debug-ab');
+  assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 8, onlineQualified: true })?.ab_n, 8);
   assert.match(String(stateIntegrity({ flag_state: 'test' }, { flag: 'prod' })), /无卷变更/);
   assert.equal(stateIntegrity({ flag_state: 'test' }, { flag: 'test' }), null);
 });
@@ -980,18 +997,25 @@ test('§七 集成：test 态联审 96/96 → flag 升 prod + journal state_tran
   try {
     seedFlag({ flag: 'test' });
     const { runner } = makeRunner([{ verdict: 'continue' }]);
-    const st: RunnerState = { round_count: 3, resume_stage: null, flag_state: 'test' };
-    await runJointReviewHook(makeIo(root, runner), st, { runDir: rd, run_id: 's7' } as never);
+    // b 修后（CTO 18:22 施工单）：联审 96/96 在 test 态**只存 pending**·下轮起始应用——
+    // runLoop 集成面验：轮1 pending（施工步可达）·轮2 应用→prod 退出
+    const out = await runLoop(makeIo(root, runner), { params: { run_id: 's7', runDir: rd } } as never);
+    assert.strictEqual(out.exit?.kind, 'prod');
     const flagVol = JSON.parse(readFileSync(path.join(root, 'state', 'flag.json'), 'utf8'));
     assert.equal(flagVol.flag, 'prod');
-    assert.equal(st.flag_state, 'prod');
+    const st2 = readRunnerState(makeIo(root, runner));
+    assert.equal(st2.flag_state, 'prod');
+    assert.equal(st2.pending_state_transition, null);   // 已消费
     const jp = path.join(rd, 'chain-journal.jsonl');
     const events = readFileSync(jp, 'utf8').trim().split(String.fromCharCode(10)).map((x) => JSON.parse(x));
-    const tr = events.find((e) => e.event === 'state_transition');
-    assert.ok(tr);
-    assert.equal(tr.from, 'test');
-    assert.equal(tr.to, 'prod');
-    assert.deepEqual(tr.basis, [96, 96]);
+    const pend = events.find((e) => e.event === 'state_transition_pending');
+    assert.ok(pend, 'pending 留痕（轮1）');
+    assert.equal(pend.from, 'test');
+    assert.equal(pend.to, 'prod');
+    assert.deepEqual(pend.basis, [96, 96]);
+    const applied = events.find((e) => e.event === 'state_transition_applied');
+    assert.ok(applied, 'applied 留痕（轮2 起始）');
+    assert.equal(applied.rule, 'S7-test-to-prod');
   } finally {
     if (oldEnv.cog === undefined) delete process.env.TRICO_COGNITION_DIR; else process.env.TRICO_COGNITION_DIR = oldEnv.cog;
     if (oldEnv.py === undefined) delete process.env.FADE_PYTHON; else process.env.FADE_PYTHON = oldEnv.py;
@@ -1160,4 +1184,252 @@ test('CAO v1.1 语义 7 案（verify 封装+reason 字串+R2/R4 持续有效面�
     assert.equal(r8.state, 'tool_fail');
     assert.equal(r8.code, 'GATE_TOOL_FAIL');
   } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+// ── DP-058-1 采纳开关语义接线白盒案族（notice-161·CTO 勘正 E/F/补①③+补勘正三）──
+// 任务书 verify 四例：①ADOPT=1 且上轮候选分支仍在→施工步 skipped（reason 含上轮候选未消化）
+// ②影子态候选仍在→施工步照常（不加此道）③ADOPT=1 不再因『采纳未接线』skipped
+// ④≠1 影子态行为与基线一致；＋补勘正三：跳过落 chain-journal build_step_skipped
+// （reason=candidate_undigested·带 waiting_for_round/wait_rounds）。
+// 触发道域白盒（TRICO_TC_ROOT fixture+签批 charter 自证形照 P4 挂载先例）。
+const ADOPT_ENV = 'FADE_CHARTER_BUILD_ADOPT';
+
+async function dp058Fixture(runDir: string): Promise<{ charter: string; tcRoot: string; restore: () => void }> {
+  const tcRoot = mkdtempSync(path.join(tmpdir(), 'dp058-tc-'));
+  const prevAdopt = process.env[ADOPT_ENV];
+  const prevTc = process.env.TRICO_TC_ROOT;
+  process.env.TRICO_TC_ROOT = tcRoot;
+  const { charterGateCheck, fingerprintBytes } = await import('../../src/fade001/charter_fingerprint.ts');
+  const baseDoc = { k: 1, cao_approval: { approved: true, approver: 'CAO', approved_at: 't', commit: '', content_sha256_16: '' } };
+  const fp = fingerprintBytes(Buffer.from(JSON.stringify(baseDoc, null, 2) + '\n', 'utf8'))[0];
+  baseDoc.cao_approval.content_sha256_16 = fp;
+  const charter = path.join(runDir, 'charter-dp058.json');
+  writeFileSync(charter, JSON.stringify(baseDoc, null, 2) + '\n', 'utf8');
+  assert.equal(charterGateCheck(readFileSync(charter)).code, 'PASS', 'fixture 自证=过门形态');
+  const restore = () => {
+    if (prevAdopt === undefined) delete process.env[ADOPT_ENV]; else process.env[ADOPT_ENV] = prevAdopt;
+    if (prevTc === undefined) delete process.env.TRICO_TC_ROOT; else process.env.TRICO_TC_ROOT = prevTc;
+    rmSync(tcRoot, { recursive: true, force: true });
+  };
+  return { charter, tcRoot, restore };
+}
+
+test('DP-058-1 ①ADOPT=1 且候选分支仍在→施工步 skipped（reason 含未消化·r7 零 waiting 形）', async () => {
+  const runDir = mkdtempSync(path.join(tmpdir(), 'rr-dp058-'));
+  const { charter, restore } = await dp058Fixture(runDir);
+  const prev = process.env[ADOPT_ENV];
+  process.env[ADOPT_ENV] = '1';
+  seedFlag({ flag: 'test', authority_ref: 'dp058' });
+  try {
+    const io = makeIo(root, makeRunner([]), undefined);
+    const st: any = { round_count: 3, build_rollback_pending: false, build_fail_streak: 0,
+      last_build_branch: 'fade001/evolve/x/r3', last_build_round: 3, last_build_base: 'aabbcc' };
+    const out = await runCharterBuild(io, st, { run_id: 'd1', runDir } as RoundParams, runDir, charter);
+    assert.equal(out.action, 'skipped');
+    assert.ok((out.reason ?? '').includes('未消化'), `reason 含未消化: ${out.reason}`);
+    // r7 改判：waiting 面取消（过渡期照清留痕零 waiting——消化面 grade_absent 承载）
+    assert.equal(st.build_wait_rounds, undefined, 'waiting 面取消=零增量（r7 形）');
+    // 补勘正三：chain-journal 落 build_step_skipped（零 waiting 字段）
+    const jl = readFileSync(path.join(runDir, 'chain-journal.jsonl'), 'utf8').trim().split('\n');
+    const hit = jl.map((l) => JSON.parse(l)).find((e) => e.event === 'build_step_skipped');
+    assert.ok(hit, 'journal 落 build_step_skipped');
+    assert.equal(hit.reason, 'candidate_undigested');
+    assert.ok(!('waiting_for_round' in hit) && !('wait_rounds' in hit), '零 waiting 字段（r7 取消形）');
+  } finally { process.env[ADOPT_ENV] = prev; restore(); rmSync(runDir, { recursive: true, force: true }); }
+});
+
+test('DP-058-1 ②④影子态（ADOPT≠1）候选在→不加此道（照常进施工体）+基线一致', async () => {
+  const runDir = mkdtempSync(path.join(tmpdir(), 'rr-dp058-'));
+  const { charter, restore } = await dp058Fixture(runDir);
+  const prev = process.env[ADOPT_ENV];
+  delete process.env[ADOPT_ENV];   // ≠1 影子态
+  seedFlag({ flag: 'test', authority_ref: 'dp058' });
+  try {
+    const io = makeIo(root, makeRunner([]), undefined);
+    const st: any = { round_count: 3, build_rollback_pending: false, build_fail_streak: 0,
+      last_build_branch: 'fade001/evolve/x/r3', last_build_round: 3, last_build_base: 'aabbcc' };
+    const out = await runCharterBuild(io, st, { run_id: 'd2', runDir } as RoundParams, runDir, charter);
+    // 触发道域：无候选道——施工体后行（worktree 面在测试域 fail=tcRoot 非仓·非候选道 skip）
+    assert.ok((out.reason ?? '').includes('worktree') || (out.reason ?? '').includes('任务书'),
+      `影子态=进施工体后行（非候选道）: ${out.reason}`);
+    assert.ok(!(out.reason ?? '').includes('未消化'), `影子态零候选道: ${out.reason}`);
+    assert.equal(st.build_wait_rounds, undefined, '影子态零 wait_rounds 增量');
+    // journal 零 build_step_skipped（影子态不落此事件）
+    if (existsSync(path.join(runDir, 'chain-journal.jsonl'))) {
+      const jl = readFileSync(path.join(runDir, 'chain-journal.jsonl'), 'utf8').trim().split('\n');
+      assert.ok(!jl.some((l) => l.includes('build_step_skipped')), '影子态零 build_step_skipped 落痕');
+    }
+  } finally { process.env[ADOPT_ENV] = prev; restore(); rmSync(runDir, { recursive: true, force: true }); }
+});
+
+test('DP-058-1 ③ADOPT=1 无候选在→不再因「采纳未接线」skipped（E 拆除面）', async () => {
+  const runDir = mkdtempSync(path.join(tmpdir(), 'rr-dp058-'));
+  const { charter, restore } = await dp058Fixture(runDir);
+  const prev = process.env[ADOPT_ENV];
+  process.env[ADOPT_ENV] = '1';
+  seedFlag({ flag: 'test', authority_ref: 'dp058' });
+  try {
+    const io = makeIo(root, makeRunner([]), undefined);
+    const st: any = { round_count: 3, build_rollback_pending: false, build_fail_streak: 0, last_build_branch: null };
+    const out = await runCharterBuild(io, st, { run_id: 'd3', runDir } as RoundParams, runDir, charter);
+    assert.ok(!(out.reason ?? '').includes('采纳未接线'), `E 拆除面: ${out.reason}`);
+    // 过补①道（无候选零阻）→施工体面（worktree/任务书面非「采纳未接线」域）
+  } finally { process.env[ADOPT_ENV] = prev; restore(); rmSync(runDir, { recursive: true, force: true }); }
+});
+
+test('DP-058-1 补②锚：built 置 0 面+回退清候选归 0 面（rollbackLastBuild 清点）', async () => {
+  const runDir = mkdtempSync(path.join(tmpdir(), 'rr-dp058-'));
+  const io = makeIo(root, makeRunner([]), undefined);
+  const st: any = { round_count: 3, build_wait_rounds: 2, last_build_round: 3,
+    last_build_branch: 'fade001/evolve/x/r3', last_build_base: 'aabbcc' };
+  const { rollbackLastBuild } = await import('../../src/fade001/round_runner.ts');
+  const realTc = process.env.TRICO_TC_ROOT;
+  process.env.TRICO_TC_ROOT = mkdtempSync(path.join(tmpdir(), 'dp058-tcb-'));
+  try {
+    rollbackLastBuild(io, st as RunnerState, process.env.TRICO_TC_ROOT);
+    assert.equal(st.build_wait_rounds, null, '回退清候选→wait_rounds 置 null（r7 形）');
+    assert.equal(st.last_build_round, null, '回退清候选→last_build_round 归 0');
+  } finally {
+    if (realTc === undefined) delete process.env.TRICO_TC_ROOT; else process.env.TRICO_TC_ROOT = realTc;
+    rmSync(runDir, { recursive: true, force: true });
+  }
+});
+
+// ── DP-058-3 新边界用例五例（r7 修形·释放/归零拆两件·往轮判定 bsAction/退用双形）──
+// ①消化清零正例（streak=1 往轮→释放+journal streak_cleared=true from=1·streak=0）
+//  +两变体（streak=0 往轮→仍释放 streak_cleared=false／评分缺席 grade_absent=true 照清）
+// ②当轮 built 不清零（r7 重写：bs.action='built'→digest false·streak 仍 1·branch 仍在·无 journal
+//  ——值席 3d6d8f8 用例②假测勘正承录）③ADOPT=1 施工步不再 skipped（桩）④候选在→skipped
+//  +journal ⑤消化清零后施工步可再触发。消化面=digestCandidateIfReady 直调（opts 白盒形）。
+const DP058_ENV = 'FADE_CHARTER_BUILD_ADOPT';
+
+function dp058CandidateSt(): any {
+  return { round_count: 5, build_fail_streak: 1, build_rollback_pending: false,
+    last_build_branch: 'fade001/evolve/x/r5', last_build_base: 'bbccdd',
+    last_build_adopt: true, last_build_round: 3, build_wait_rounds: null };
+    // last_build_round=3 < round_count-1=4：退用形判=往轮 ✓（r7 退用形白盒基线）
+}
+
+test('DP-058-3 ①消化清零正例（streak=1 往轮→释放+journal streak_cleared=true from=1·归零）', async () => {
+  const { digestCandidateIfReady } = await import('../../src/fade001/round_runner.ts');
+  const io = makeIo(root, makeRunner([]), undefined);
+  const st = dp058CandidateSt();
+  const prev = process.env[DP058_ENV];
+  process.env[DP058_ENV] = '1';
+  try {
+    const digested = digestCandidateIfReady(io, st, root, { bsAction: 'skipped', gradeAbsent: false });
+    assert.equal(digested, true);
+    assert.deepEqual(
+      [st.last_build_branch, st.last_build_base, st.last_build_adopt, st.last_build_round, st.build_wait_rounds],
+      [null, null, null, null, null], '无条件释放五字段置 null（r7 形）');
+    assert.equal(st.build_fail_streak, 0, '仅 streak>0 归零');
+    const jl = readFileSync(path.join(root, 'chain-journal.jsonl'), 'utf8').trim().split('\n');
+    const hit = jl.map((l) => JSON.parse(l)).find((e) => e.event === 'candidate_digested');
+    assert.ok(hit);
+    assert.equal(hit.streak_cleared, true);
+    assert.equal(hit.from, 1, 'journal from=streak');
+    assert.equal(hit.grade_absent, false);
+  } finally { if (prev === undefined) delete process.env[DP058_ENV]; else process.env[DP058_ENV] = prev; }
+});
+
+test('DP-058-3 ①变体a：streak=0 往轮→仍释放·journal streak_cleared=false（不记归零）', async () => {
+  const { digestCandidateIfReady } = await import('../../src/fade001/round_runner.ts');
+  const io = makeIo(root, makeRunner([]), undefined);
+  const st = dp058CandidateSt();
+  st.build_fail_streak = 0;
+  const prev = process.env[DP058_ENV];
+  process.env[DP058_ENV] = '1';
+  try {
+    const digested = digestCandidateIfReady(io, st, root, { bsAction: 'skipped', gradeAbsent: false });
+    assert.equal(digested, true, 'streak=0 往轮=仍释放（不以 streak>0 为 digest 之门——r7 核心勘正）');
+    assert.equal(st.last_build_branch, null, '五字段释放照做');
+    assert.equal(st.build_fail_streak, 0, 'streak 保 0（零归零动作）');
+    const jl = readFileSync(path.join(root, 'chain-journal.jsonl'), 'utf8').trim().split('\n');
+    const hit = jl.map((l) => JSON.parse(l)).find((e) => e.event === 'candidate_digested');
+    assert.equal(hit.streak_cleared, false, 'journal streak_cleared=false');
+    assert.ok(!('from' in hit), '零 from 键（未归零）');
+  } finally { if (prev === undefined) delete process.env[DP058_ENV]; else process.env[DP058_ENV] = prev; }
+});
+
+test('DP-058-3 ①变体b：评分缺席→照清·journal grade_absent=true', async () => {
+  const { digestCandidateIfReady } = await import('../../src/fade001/round_runner.ts');
+  const io = makeIo(root, makeRunner([]), undefined);
+  const st = dp058CandidateSt();
+  const prev = process.env[DP058_ENV];
+  process.env[DP058_ENV] = '1';
+  try {
+    const digested = digestCandidateIfReady(io, st, root, { bsAction: 'skipped', gradeAbsent: true });
+    assert.equal(digested, true, '过渡期照清（r7 02:28 改判）');
+    const jl = readFileSync(path.join(root, 'chain-journal.jsonl'), 'utf8').trim().split('\n');
+    const hit = jl.map((l) => JSON.parse(l)).find((e) => e.event === 'candidate_digested');
+    assert.equal(hit.grade_absent, true, 'journal grade_absent=true 面载');
+  } finally { if (prev === undefined) delete process.env[DP058_ENV]; else process.env[DP058_ENV] = prev; }
+});
+
+test('DP-058-3 ②当轮 built 不清零（r7 重写：bs.action=built→false·streak 仍 1·branch 仍在·无 journal）', async () => {
+  const { digestCandidateIfReady } = await import('../../src/fade001/round_runner.ts');
+  const io = makeIo(root, makeRunner([]), undefined);
+  const st = dp058CandidateSt();
+  st.last_build_round = 5;   // 当轮 built 形（round_count=5·5>=4=退用形同判 false）
+  st.build_fail_streak = 1;
+  const prev = process.env[DP058_ENV];
+  process.env[DP058_ENV] = '1';
+  try {
+    // bsAction 显式形（可达优先）
+    assert.equal(digestCandidateIfReady(io, st, root, { bsAction: 'built', gradeAbsent: false }), false,
+      '当轮 built=不释放无 journal（CTO 必修①·3d6d8f8 漏实现勘正）');
+    assert.equal(st.build_fail_streak, 1, 'streak 仍 1');
+    assert.equal(st.last_build_branch, 'fade001/evolve/x/r5', 'branch 仍在');
+    assert.ok(!existsSync(path.join(root, 'chain-journal.jsonl')) ||
+      !readFileSync(path.join(root, 'chain-journal.jsonl'), 'utf8').includes('candidate_digested'), '无 journal');
+    // 退用形（bsAction 省略·last_build_round=5>=round_count-1=4 同判 false）
+    assert.equal(digestCandidateIfReady(io, st, root, { gradeAbsent: false }), false, '退用形同判（自增补偿形）');
+  } finally { if (prev === undefined) delete process.env[DP058_ENV]; else process.env[DP058_ENV] = prev; }
+});
+
+test('DP-058-3 ③④ADOPT=1 施工步不 skip（无候选·桩）/候选在→skipped+journal 断言', async () => {
+  const runDir = mkdtempSync(path.join(tmpdir(), 'rr-dp0583-'));
+  const { charter, restore } = await dp058Fixture(runDir);
+  const prev = process.env[DP058_ENV];
+  process.env[DP058_ENV] = '1';
+  seedFlag({ flag: 'test', authority_ref: 'dp058' });
+  try {
+    const io = makeIo(root, makeRunner([]), undefined);
+    // ③无候选：零 skipped 拒面（施工代理桩·进施工体）
+    const st3: any = { round_count: 5, build_rollback_pending: false, build_fail_streak: 0, last_build_branch: null };
+    const o3 = await runCharterBuild(io, st3, { run_id: 'c3', runDir } as RoundParams, runDir, charter);
+    assert.ok(!(o3.reason ?? '').includes('采纳未接线') && !(o3.reason ?? '').includes('未消化'),
+      `③施工体后行: ${o3.reason}`);
+    // ④候选在：skipped+journal build_step_skipped（零 waiting 字段 r7 形）
+    const st4: any = { round_count: 5, build_rollback_pending: false, build_fail_streak: 0,
+      last_build_branch: 'fade001/evolve/x/r5', last_build_round: 3, last_build_base: 'bbccdd', build_wait_rounds: null };
+    const o4 = await runCharterBuild(io, st4, { run_id: 'c4', runDir } as RoundParams, runDir, charter);
+    assert.equal(o4.action, 'skipped');
+    assert.ok((o4.reason ?? '').includes('未消化'));
+    const jl = readFileSync(path.join(runDir, 'chain-journal.jsonl'), 'utf8').trim().split('\n');
+    const hit = jl.map((l) => JSON.parse(l)).find((e) => e.event === 'build_step_skipped');
+    assert.ok(hit, 'chain-journal 落 build_step_skipped');
+    assert.equal(hit.reason, 'candidate_undigested');
+    assert.ok(!('wait_rounds' in hit), '零 waiting 字段（r7 取消形）');
+  } finally { if (prev === undefined) delete process.env[DP058_ENV]; else process.env[DP058_ENV] = prev; restore(); rmSync(runDir, { recursive: true, force: true }); }
+});
+
+test('DP-058-3 ⑤消化清零后施工步可再触发（候选字段已清空=补①道零阻）', async () => {
+  const runDir = mkdtempSync(path.join(tmpdir(), 'rr-dp0583-'));
+  const { charter, restore } = await dp058Fixture(runDir);
+  const { digestCandidateIfReady } = await import('../../src/fade001/round_runner.ts');
+  const prev = process.env[DP058_ENV];
+  process.env[DP058_ENV] = '1';
+  seedFlag({ flag: 'test', authority_ref: 'dp058' });
+  try {
+    const io = makeIo(root, makeRunner([]), undefined);
+    const st = dp058CandidateSt();
+    st.round_count = 5;
+    digestCandidateIfReady(io, st, root, { bsAction: 'skipped', gradeAbsent: false });
+    assert.equal(st.last_build_branch, null, '消化后候选零在');
+    const out = await runCharterBuild(io, st, { run_id: 'c5', runDir } as RoundParams, runDir, charter);
+    assert.ok(!(out.reason ?? '').includes('未消化'), `消化后零候选道阻: ${out.reason}`);
+    assert.ok((out.reason ?? '').includes('worktree') || (out.reason ?? '').includes('任务书'),
+      `施工步再触发（施工体后行）: ${out.reason}`);
+  } finally { if (prev === undefined) delete process.env[DP058_ENV]; else process.env[DP058_ENV] = prev; restore(); rmSync(runDir, { recursive: true, force: true }); }
 });

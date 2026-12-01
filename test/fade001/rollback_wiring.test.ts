@@ -245,4 +245,22 @@ describe('DP-057b 回退引擎接线级演练', () => {
       assert.ok(bl.includes(br), '分支保留（不删）');
     } finally { rmSync(td, { recursive: true, force: true }); }
   });
+  it('案J DP-014-1 状态机新规则：evolve 8 次转 debug／prod 优先／既有四规则零改', async () => {
+    const { nextStateTransition } = await import('../../src/fade001/round_runner.ts');
+    // ㊀ evolve_attempts>=8 且非 prod → debug（新规则 S7-test-to-debug-evolve）
+    const t1 = nextStateTransition('test', { a: 90, b: 90, evolveAttempts: 8 });
+    assert.equal(t1?.rule, 'S7-test-to-debug-evolve'); assert.equal(t1?.to, 'debug');
+    // ㊁ 双维>95 优先 prod（8 次但已回 prod）
+    const t2 = nextStateTransition('test', { a: 96, b: 96, evolveAttempts: 8 });
+    assert.equal(t2?.rule, 'S7-test-to-prod'); assert.equal(t2?.to, 'prod');
+    // ㊂ evolve<8 不转（维持既有）
+    assert.equal(nextStateTransition('test', { a: 90, b: 90, evolveAttempts: 7 }), null);
+    // ㊃ 既有四规则零改（failStreak 路径照旧·evolve 缺省 0 不影响）
+    const t4 = nextStateTransition('test', { a: 90, b: 90, failStreak: 3 });
+    assert.equal(t4?.rule, 'S7-test-to-debug');
+    const t5 = nextStateTransition('debug', { a: 91, b: 91 });
+    assert.equal(t5?.rule, 'S7-debug-to-test');
+    const t6 = nextStateTransition('prod', { a: 90, b: 96 });
+    assert.equal(t6?.rule, 'S7-prod-to-test');
+  });
 });

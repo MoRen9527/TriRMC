@@ -58,11 +58,13 @@ export interface StateSignals {
   b?: number | null;
   failStreak?: number;
   failN?: number;
+  /** DP-014-1（P2·CEO 11-30 21:47 裁）：进化尝试次数（≠failStreak·施工成功但分未上去也计） */
+  evolveAttempts?: number;
 }
 export interface StateTransition {
   from: FlagState;
   to: FlagState;
-  rule: 'S7-debug-to-test' | 'S7-test-to-prod' | 'S7-prod-to-test' | 'S7-test-to-debug';
+  rule: 'S7-debug-to-test' | 'S7-test-to-prod' | 'S7-prod-to-test' | 'S7-test-to-debug' | 'S7-test-to-debug-evolve';
   basis: [number | null, number | null];
 }
 /** §七：state 变更 journal（chain-journal.jsonl 追加·与 chain_runner 同文件同形） */
@@ -99,6 +101,12 @@ export function nextStateTransition(current: FlagState, s: StateSignals): StateT
   }
   if (current === 'prod' && a !== null && b !== null && (a < 95 || b < 95)) {
     return { from: 'prod', to: 'test', rule: 'S7-prod-to-test', basis: [a, b] };
+  }
+  // DP-014-1（P2·CEO ㊃）：8 次进化仍非 prod → debug（每轮 CEO 手动批）——先于 failStreak 判
+  // （evolve_attempts>=8 降级路径先于 FUSE：转 debug 后 flag!=test·FUSE 自然不触）
+  const evA = s.evolveAttempts ?? 0;
+  if (current === 'test' && evA >= 8 && !(a !== null && b !== null && a > 95 && b > 95)) {
+    return { from: 'test', to: 'debug', rule: 'S7-test-to-debug-evolve', basis: [a, b] };
   }
   if (current === 'test' && failStreak >= n) {
     return { from: 'test', to: 'debug', rule: 'S7-test-to-debug', basis: [a, b] };
@@ -188,6 +196,7 @@ export interface RunnerState {
   last_build_round?: number | null;        // DP-058-1 补③：候选产出轮（审计锚·清零判定不比较〔CTO 补勘正二〕）
   build_wait_rounds?: number | null;       // DP-058-1 补②（r7 形）：字段 retired=置 null 释放形（waiting 取消·CTO 02:28 改判）
   prev_joint_avg?: number | null;          // 上一轮联审两对象均分（回退引擎回落判定基准）
+  evolve_attempts?: number;                // DP-014-1（P2）：进化尝试次数（test 态每次施工+1·回 prod/debug→test 清零·≠fail_streak）
   // P4 批准权载体（CTO 卷 be7afadff §二·CEO 决议戊）：任务书派生链的审批挂载面
   pending_charter_ref?: string | null;     // 待批任务书引用（派生任务书生成后挂载）
   // DP-014 守卫双修（CTO 规格 2026-11-23）：pending 所属 runId（跨 run 判重锚·旧 run 残留不挡新联审）
@@ -388,12 +397,22 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
     }
     const verdict = run.aggregate.verdict;
     // ── v7 轮末钩（CTO ce26401a9·loop 层）：十段全毕 → 七席联审（两对象）→opinions→生成器→pending ──
-    await runJointReviewHook(io, st, params);
-    if (verdict === 'loop_exit') {                               // 联审均分≥95（≥95 含边界）
+    const _jr = await runJointReviewHook(io, st, params);
+    // DP-014-1（P2·CTO 裁 §五段二）：EXIT 统一双维口径（a>95&&b>95）——均分 loop_exit 退役
+    // （均分 95 可能 a=100/b=90 → prod→test 立刻拉回=抖动空转实锚）
+    const _jGrade = (_jr && typeof _jr === 'object' && 'grade' in _jr) ? (_jr as { grade: JointGrade }).grade : null;
+    const _bothHighExit = _jGrade !== null && _jGrade.a !== null && _jGrade.b !== null
+      && _jGrade.a > EXIT_GATE && _jGrade.b > EXIT_GATE;
+    // 兼容面（如实注·候 CTO 裁）：联审缺席（runDir 未设/联审脚本缺→grade null）时 fallback 链
+    // verdict=loop_exit——真实运行联审每轮跑（runDir 恒设）→双维主导；测试/直连面无联审面
+    const _exitFallback = _jGrade === null && verdict === 'loop_exit';
+    if (_bothHighExit || _exitFallback) {                        // 双维 >95=prod（统一口径·fallback 兼容面）
       st.test_consecutive_rounds = 0;   // A 件 ③b：退出 test 清连续计数
+      st.evolve_attempts = 0;           // DP-014-1：回 prod 清零进化计数
       setFlag(io, 'prod', `run:${run.run_dir}`);                 // 唯一程序自动边（EXIT2·sanctioned）
-      if ((st.fail_streak ?? 0) !== 0) { st.fail_streak = 0; writeRunnerState(io, st); }
-      return { exit: { kind: 'prod', detail: `EXIT>=${EXIT_GATE}→prod（ref=${run.run_dir}）` }, rounds_run: rounds, rounds_started: roundsStarted, final_state: st };
+      if ((st.fail_streak ?? 0) !== 0) { st.fail_streak = 0; }
+      writeRunnerState(io, st);
+      return { exit: { kind: 'prod', detail: `EXIT dual>${EXIT_GATE}→prod（ref=${run.run_dir}）` }, rounds_run: rounds, rounds_started: roundsStarted, final_state: st };
     }
     // DP-027 ⓑ（CTO 裁）：M9 FUSE 按态收窄——仅 test 态熔断；debug 不熔断（审批步 M4-v2 节流为界·如实注）；prod 不入 loop（起跑拦截既有）
     // §七⑤：人工改 state 无卷校验（runner-state.flag_state vs flag.json·violation 记 journal 零阻断）
@@ -443,6 +462,16 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
     try {
       const bs = await runCharterBuild(io, st, params, String(params.runDir ?? ''));
       appendStateJournal(String(params.runDir ?? ''), { event: 'charter_build', action: bs.action, reason: bs.reason, branch: bs.branch ?? null });
+      // DP-014-1（P2 §六.4）：test 态 built=进化一次——evolve_attempts+1+journal evolve_attempt
+      if (bs.action === 'built' && readFlag(io).flag === 'test') {
+        const _from = st.evolve_attempts ?? 0;
+        st.evolve_attempts = _from + 1;
+        appendStateJournal(String(params.runDir ?? ''), {
+          event: 'evolve_attempt', from: _from, to: st.evolve_attempts,
+          attempts: st.evolve_attempts, grade: st.prev_joint_avg ?? null,
+        });
+        writeRunnerState(io, st);
+      }
     } catch (e) {
       console.error(`[fade001:charter-build] step failed (fail-open·不阻下轮): ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -585,8 +614,14 @@ export async function runJointReviewHook(io: RoundRunnerIo, st: RunnerState, par
     const _tr = nextStateTransition(_cur, {
       a: grade.a, b: grade.b, failStreak: st.fail_streak ?? 0,
       failN: Number(process.env.FADE_STATE_FAIL_N ?? '3'),
+      evolveAttempts: st.evolve_attempts ?? 0,   // DP-014-1：8 次上限规则输入
     });
     if (_tr) {
+      // DP-014-1：回 prod / debug→test 清零进化计数（S7-test-to-debug-evolve 转 debug 时清——
+      // 再回 test 从 0 起算·公式见 P2 §三「回 prod·evolve_attempts 清零」+debug→test 同）
+      if (_tr.rule === 'S7-test-to-prod' || _tr.rule === 'S7-debug-to-test' || _tr.rule === 'S7-test-to-debug-evolve') {
+        st.evolve_attempts = 0;
+      }
       setFlag(io, _tr.to, `auto:s7:${_tr.rule}`, st);
       st.flag_state = _tr.to;
       st.flag_since_round = st.round_count;
@@ -1226,6 +1261,46 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   try {
     gatePass = charterGateCheck(readFileSync(charterRef)).code === 'PASS';
   } catch { gatePass = false; }
+  // ── DP-014-2（P2 §五之二三处出入·COS 代批层 2）：施工步前判定 ─────────────
+  // ①停闸独立件（不借 flag_state）：runDir/stop_gate.json 存在即停·journal evolve_stopped_gate
+  try {
+    const _sg = path.join(runDir, 'stop_gate.json');
+    if (existsSync(_sg)) {
+      const _sgv = JSON.parse(readFileSync(_sg, 'utf8')) as Record<string, unknown>;
+      appendStateJournal(runDir, { event: 'evolve_stopped_gate', stopped_by: _sgv.stopped_by ?? null, reason: _sgv.reason ?? null, at: _sgv.at ?? null });
+      return { action: 'skipped', reason: `进化停闸（${String(_sgv.stopped_by ?? '?')}：${String(_sgv.reason ?? '')}）` };
+    }
+  } catch { /* 停闸读取零阻断（坏卷=照常判·不静默放行另议） */ }
+  // ②COS 代批三层 2 判（纯件面层 1 已过=gatePass；层 2=运行期态对照）
+  let _authz: Record<string, unknown> = {};
+  try {
+    const _ca = JSON.parse(readFileSync(charterRef, 'utf8')) as Record<string, unknown>;
+    _authz = (_ca.authorization as Record<string, unknown>) ?? {};
+  } catch { _authz = {}; }
+  if (String(_authz.mode ?? '') === 'cos_delegated') {
+    // ③判据三：test 态 ∧ batch_no===evolve_attempts（双写一真源·件上留痕 vs 运行期真源）∧ <8
+    if (flag !== 'test') {
+      appendStateJournal(runDir, { event: 'evolve_batch_mismatch', why: 'not_test', flag });
+      return { action: 'skipped', reason: `代批件须 test 态施工（现 flag=${flag}）` };
+    }
+    const _bn = Number(_authz.batch_no);
+    const _evA = st.evolve_attempts ?? 0;
+    if (_bn !== _evA) {
+      appendStateJournal(runDir, { event: 'evolve_batch_mismatch', why: 'batch_no_ne_state', batch_no: _authz.batch_no, evolve_attempts: _evA });
+      return { action: 'skipped', reason: `代批件 batch_no=${String(_authz.batch_no)} ≠ 运行期 evolve_attempts=${_evA}（防绕过·双写一真源）` };
+    }
+    if (_evA >= 8) {
+      appendStateJournal(runDir, { event: 'evolve_batch_mismatch', why: 'attempts_ge_8', evolve_attempts: _evA });
+      return { action: 'skipped', reason: `进化已达 8 次上限（evolve_attempts=${_evA}·转 debug 候 CEO 手动批）` };
+    }
+    appendStateJournal(runDir, {
+      event: 'charter_delegated_approved',
+      batch_no: _authz.batch_no ?? null, batch_cap: _authz.batch_cap ?? null,
+      score_at_entry: _authz.score_at_entry ?? null,
+      fingerprint: String((_authz as Record<string, unknown>).delegation_ref ?? ''),
+      cos_sign_at: String(_authz.approved_at ?? ''),
+    });
+  }
   // 触发三条件（裁决附加：步结果三态逐轮落运行目录）+复核修3（采纳开关=拒绝·回退引擎后批）
   // CTO 二轮裁：循环外显式调用（outsideLoop·人或席位按派工发起）不受态判定约束——其余三条件照旧
   if (flag !== 'test' && !outsideLoop) return { action: 'skipped', reason: `flag=${flag}（非 test 不接·debug 走挂树通道）` };

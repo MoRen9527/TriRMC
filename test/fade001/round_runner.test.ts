@@ -968,12 +968,11 @@ test('§七 五案：迁移表四态 + 人工无卷违例', async () => {
   // S7-ab 修（CTO 18:22 施工单②）：旧 failStreak 面规则废用→null；新规则直取 a/b 连续 N 轮
   assert.equal(nextStateTransition('test', { a: null, b: null, failStreak: 3 }), null);
   assert.equal(nextStateTransition('test', { a: null, b: null, failStreak: 2 }), null);
-  assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 8 })?.rule, 'S7-test-to-debug-ab');
-  assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 7 }), null);
-  process.env.FADE_STATE_AB_N = '2';   // 测试期临时 2（CTO 施工单注）
-  try {
-    assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 2 })?.rule, 'S7-test-to-debug-ab');
-  } finally { delete process.env.FADE_STATE_AB_N; }
+  assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 8, onlineQualified: true })?.rule, 'S7-test-to-debug-ab');
+  assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 7, onlineQualified: true }), null);
+  // N 落实形（CTO 21:47）：N=onlineQualified?8:2——未上线（false/缺）→2 轮即转；上线→8 轮
+  assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 2, onlineQualified: false })?.rule, 'S7-test-to-debug-ab');
+  assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 8, onlineQualified: true })?.ab_n, 8);
   assert.match(String(stateIntegrity({ flag_state: 'test' }, { flag: 'prod' })), /无卷变更/);
   assert.equal(stateIntegrity({ flag_state: 'test' }, { flag: 'test' }), null);
 });

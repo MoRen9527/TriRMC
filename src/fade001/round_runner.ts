@@ -60,10 +60,14 @@ export interface StateSignals {
   failN?: number;
   /** DP-014-1（P2·CEO 11-30 21:47 裁）：进化尝试次数（≠failStreak·施工成功但分未上去也计） */
   evolveAttempts?: number;
-  /** S7-ab（CTO 12-01 18:22 施工单②）：连续「a/b 未双>95」轮数（直取 joint-review·FADE_STATE_AB_N）。 */
+  /** S7-ab（CTO 12-01 18:22 施工单②）：连续「a/b 未双>95」轮数（直取 joint-review）。 */
   testNoHighStreak?: number;
+  /** N 落实形（CTO 12-01 21:47 裁·CEO）：上线资格——false=测试期 N=2·true=上线后 N=8（双值常量·无 env）。 */
+  onlineQualified?: boolean;
 }
 export interface StateTransition {
+  /** N 落实形（CTO 21:47）：S7-ab 实际用值（2/8）·journal 留痕 */
+  ab_n?: number;
   from: FlagState;
   to: FlagState;
   rule: 'S7-debug-to-test' | 'S7-test-to-prod' | 'S7-prod-to-test' | 'S7-test-to-debug' | 'S7-test-to-debug-evolve';
@@ -112,10 +116,13 @@ export function nextStateTransition(current: FlagState, s: StateSignals): StateT
   }
   // S7-ab 修（CTO 2026-12-01 18:22 施工单②·CEO 令）：旧 S7-test-to-debug（failStreak 面）**废用**
   // （台账 1351：failStreak 转错对象）→ 新规则直取 joint-review a/b：连续 N 轮未双>95 → debug。
-  // N=FADE_STATE_AB_N（缺省 8·**测试期临时 2**：FADE_STATE_AB_N=2）。streak 由调用方按联审 grade 维护。
-  const _abN = Number(process.env.FADE_STATE_AB_N ?? '8') || 8;
+
+  // N 落实形（CTO 12-01 21:47 裁·CEO「测试期=2/上线后=8」）：状态派生双值常量——
+  // N = onlineQualified ? 8 : 2；资格标记 st.online_qualified（首次到 prod 置 true·永久）不取当前态
+  // （「上线后」含回落 test/debug 之后）。**env 主路径已删**（可手改=漂移面）。
+  const _abN = s.onlineQualified ? 8 : 2;
   if (current === 'test' && (s.testNoHighStreak ?? 0) >= _abN) {
-    return { from: 'test', to: 'debug', rule: 'S7-test-to-debug-ab', basis: [a, b] };
+    return { from: 'test', to: 'debug', rule: 'S7-test-to-debug-ab', basis: [a, b], ab_n: _abN };
   }
   void failStreak; void n;   // 旧 failStreak 面废用保留形（规则删·字段留向后兼容）
   return null;
@@ -206,9 +213,11 @@ export interface RunnerState {
   evolve_attempts?: number;                // DP-014-1（P2）：进化尝试次数（test 态每次施工+1·回 prod/debug→test 清零·≠fail_streak）
   /** b 修（CTO 2026-12-01 18:22 施工单·CEO 令）：状态转换延后——联审判出的转态只存 pending·
    *  下一轮起始应用（setFlag+journal state_transition_applied）→本轮施工步可达。 */
-  pending_state_transition?: { from: FlagState; to: FlagState; rule: string; basis: (number | null)[] } | null;
-  /** S7-ab 修（CTO 施工单②）：连续「a/b 未双>95」轮数（直取 joint-review·不跨层）·FADE_STATE_AB_N 缺省 8。 */
+  pending_state_transition?: { from: FlagState; to: FlagState; rule: string; basis: (number | null)[]; ab_n?: number } | null;
+  /** S7-ab 修（CTO 施工单②）：连续「a/b 未双>95」轮数（直取 joint-review·不跨层）。 */
   test_no_high_streak?: number;
+  /** N 落实形（CTO 21:47）：上线资格——首次转态到 prod 置 true·永久（N=8）；false/缺=N=2（测试期）。 */
+  online_qualified?: boolean;
   // P4 批准权载体（CTO 卷 be7afadff §二·CEO 决议戊）：任务书派生链的审批挂载面
   pending_charter_ref?: string | null;     // 待批任务书引用（派生任务书生成后挂载）
   // DP-014 守卫双修（CTO 规格 2026-11-23）：pending 所属 runId（跨 run 判重锚·旧 run 残留不挡新联审）
@@ -415,13 +424,19 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
       if (_pt.rule === 'S7-test-to-prod' || _pt.rule === 'S7-debug-to-test' || _pt.rule === 'S7-test-to-debug-evolve' || _pt.rule === 'S7-test-to-debug-ab') {
         st.evolve_attempts = 0;
       }
-      if (_pt.to === 'prod') st.test_consecutive_rounds = 0;
+      if (_pt.to === 'prod') {
+        st.test_consecutive_rounds = 0;
+        if (!st.online_qualified) {   // N 落实形：deferred 应用达 prod 同置位
+          st.online_qualified = true;
+          appendStateJournal(String(params.runDir ?? ''), { event: 'online_qualified_earned', rule: _pt.rule, at_round: st.round_count });
+        }
+      }
       setFlag(io, _pt.to, `auto:s7:${_pt.rule}`, st);
       st.flag_state = _pt.to;
       st.flag_since_round = st.round_count;
       st.pending_state_transition = null;
       writeRunnerState(io, st);
-      appendStateJournal(String(params.runDir ?? ''), { event: 'state_transition_applied', from: _pt.from, to: _pt.to, rule: _pt.rule, basis: _pt.basis });
+      appendStateJournal(String(params.runDir ?? ''), { event: 'state_transition_applied', from: _pt.from, to: _pt.to, rule: _pt.rule, basis: _pt.basis, ab_n: _pt.ab_n ?? null });
       // V2b（CTO 21:26 裁）：应用段后断言两面相等——不等→journal+fail-closed 拒
       if (st.flag_state !== _pt.to || readFlag(io).flag !== _pt.to) {
         appendStateJournal(String(params.runDir ?? ''), { event: 'state_face_divergence_post_apply', expect: _pt.to, flag_json: readFlag(io).flag, state_face: st.flag_state });
@@ -472,6 +487,11 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
         st.test_consecutive_rounds = 0;   // A 件 ③b：退出 test 清连续计数
         st.evolve_attempts = 0;           // DP-014-1：回 prod 清零进化计数
         setFlag(io, 'prod', `run:${run.run_dir}`);                 // 唯一程序自动边（EXIT2·sanctioned）
+        // N 落实形（CTO 21:47）：首次达 prod=上线资格置位（永久·回落不取消）
+        if (!st.online_qualified) {
+          st.online_qualified = true;
+          appendStateJournal(String(params.runDir ?? ''), { event: 'online_qualified_earned', rule: 'S7-test-to-prod', at_round: st.round_count });
+        }
         if ((st.fail_streak ?? 0) !== 0) { st.fail_streak = 0; }
         writeRunnerState(io, st);
         return { exit: { kind: 'prod', detail: `EXIT dual>${EXIT_GATE}→prod（ref=${run.run_dir}）` }, rounds_run: rounds, rounds_started: roundsStarted, final_state: st };
@@ -690,6 +710,7 @@ export async function runJointReviewHook(io: RoundRunnerIo, st: RunnerState, par
       // 入参映射：持久态 st.test_no_high_streak（snake·字段声明）→ 纯函数入参 s.testNoHighStreak
       // （camel·StateSignals/S7-ab 判定）——两处都对·防「streak 永不累积」误读（CTO 21:28 注）
       testNoHighStreak: st.test_no_high_streak ?? 0,   // S7-ab 输入
+      onlineQualified: st.online_qualified ?? false,   // N 落实形映射（CTO 21:47·camel↔snake）
     });
     if (_tr) {
       // b 修（CTO 18:22 施工单）：**只存 pending 不立即 setFlag**——下轮起始统一应用
@@ -697,7 +718,7 @@ export async function runJointReviewHook(io: RoundRunnerIo, st: RunnerState, par
       st.pending_state_transition = _tr;
       writeRunnerState(io, st);
       appendStateJournal(runDir, { event: 'state_transition_pending', from: _tr.from, to: _tr.to,
-        basis: _tr.basis, rule: _tr.rule });
+        basis: _tr.basis, rule: _tr.rule, ab_n: _tr.ab_n ?? null });
       console.error(`[fade001:state] pending ${_tr.from}->${_tr.to} (${_tr.rule}) basis=${JSON.stringify(_tr.basis)}`);
     } else {
       appendStateJournal(runDir, { event: 'state_check', current: _cur,

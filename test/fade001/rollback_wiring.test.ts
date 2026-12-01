@@ -257,7 +257,7 @@ describe('DP-057b 回退引擎接线级演练', () => {
     assert.equal(nextStateTransition('test', { a: 90, b: 90, evolveAttempts: 7 }), null);
     // ㊃ S7-ab 修（CTO 18:22 施工单②）：旧 failStreak 面规则**废用**（→null）；既有三规则零改
     assert.equal(nextStateTransition('test', { a: 90, b: 90, failStreak: 3 }), null);
-    assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 8 })?.rule, 'S7-test-to-debug-ab');
+    assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 8, onlineQualified: true })?.rule, 'S7-test-to-debug-ab');
     const t5 = nextStateTransition('debug', { a: 91, b: 91 });
     assert.equal(t5?.rule, 'S7-debug-to-test');
     const t6 = nextStateTransition('prod', { a: 90, b: 96 });

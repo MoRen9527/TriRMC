@@ -6,6 +6,8 @@
 //   profile（fade-build·SDE 建）承载；本层原样透传 spec 字段但不拼对应的 CLI 参数。
 //   回执形：第一版取「原样返回 stdout·调用方只判 rc/超时」（CTO §五·最小改）。
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 
 export interface BuildAgentSpec {
   prompt: string;
@@ -39,8 +41,17 @@ export interface BuildAgent {
 export const claudeAgent: BuildAgent = {
   name: 'claude',
   run(spec: BuildAgentSpec): BuildAgentRun {
-    // Windows 下 claude=claude.cmd（spawnSync 裸名对 .cmd ENOENT 实锚修·shell 解析）
-    const claudeExe = process.platform === 'win32' ? 'claude.cmd' : 'claude';
+    // Windows 执行形（P3 冲刺实锚·2026-12-01）：**直连 claude.exe + shell:false**——
+    // 旧形 claude.cmd+shell:true 经 cmd 双层引号解析：--allowedTools 值含空格（Bash(git add:*)）
+    // 被拆成多 token→新版 CLI 严判「was read as a value of --allowedTools, not as a prompt」
+    // （P3 三轮同败实锚）。exe 路径=nvm4w/nodejs/node_modules/@anthropic-ai/claude-code/bin/claude.exe
+    // （process.execPath 同级解析）；找不到=fallback .cmd+shell（旧形）。
+    let claudeExe = process.platform === 'win32' ? 'claude.cmd' : 'claude';
+    let useShell = process.platform === 'win32';
+    if (process.platform === 'win32') {
+      const exeCand = path.join(path.dirname(process.execPath), 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
+      if (existsSync(exeCand)) { claudeExe = exeCand; useShell = false; }
+    }
     const modelFlag = spec.model ? ['--model', spec.model] : [];
     const r = spawnSync(claudeExe, ['-p', '--output-format', 'json', '--max-turns', String(spec.maxTurns), ...modelFlag,
       '--tools', spec.tools.join(','),
@@ -52,7 +63,7 @@ export const claudeAgent: BuildAgent = {
       cwd: spec.cwd, encoding: 'utf8', timeout: spec.timeoutMs, env: spec.env,
       maxBuffer: spec.maxBuffer,
       input: spec.prompt,
-      shell: process.platform === 'win32',
+      shell: useShell,
     });
     return {
       status: r.status ?? null,

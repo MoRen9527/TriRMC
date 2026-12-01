@@ -438,4 +438,27 @@ describe('DP-057b 回退引擎接线级演练', () => {
       assert.equal(st3.evolve_attempts ?? 0, 0, 'debug 态不计数');
     } finally { rmSync(td, { recursive: true, force: true }); }
   });
+  it('案Q D-1 消费戳落盘：跨 run 二次消费不虚高（evolve 只+1）', async () => {
+    const { runLoop } = await import('../../src/fade001/round_runner.ts');
+    const td = mkdtempSync(path.join(tmpdir(), 'q-'));
+    try {
+      const runDir = path.join(td, 'run'); mkdirSync(runDir, { recursive: true });
+      const queueRoot = path.join(td, 'q'); mkdirSync(path.join(queueRoot, 'state'), { recursive: true });
+      writeFileSync(path.join(queueRoot, 'state', 'flag.json'), JSON.stringify({ flag: 'test' }));
+      writeFileSync(path.join(runDir, 'closeout.json'), JSON.stringify({ overall: 'ready', candidate: { candidate_branch: 'b1', base_sha: 'abc', run_id: 'q1' } }));
+      const io = { queueRoot, nowIso: () => 't', chainRunner: { run: async () => ({ ok: true, run_dir: runDir, aggregate: { verdict: 'continue' } }) } } as never;
+      // run1：消费→evolve+1+戳落盘
+      await runLoop(io, { params: { run_id: 'q1', runDir } } as never);
+      const st1 = JSON.parse(readFileSync(path.join(queueRoot, 'state', 'runner-state.json'), 'utf8'));
+      assert.equal(st1.evolve_attempts, 1, 'run1 消费+1');
+      assert.ok(existsSync(path.join(runDir, '.return-point-consumed.json')), '戳已落盘');
+      // run2：同 runDir 再跑（模拟崩溃重启）→戳命中→不再+1
+      await runLoop(io, { params: { run_id: 'q2', runDir } } as never);
+      const st2 = JSON.parse(readFileSync(path.join(queueRoot, 'state', 'runner-state.json'), 'utf8'));
+      assert.equal(st2.evolve_attempts, 1, 'run2 戳命中不虚高');
+      const jp = path.join(runDir, 'chain-journal.jsonl');
+      const ev = readFileSync(jp, 'utf8');
+      assert.ok(ev.includes('return_point_already_consumed'), '命中留痕');
+    } finally { rmSync(td, { recursive: true, force: true }); }
+  });
 });

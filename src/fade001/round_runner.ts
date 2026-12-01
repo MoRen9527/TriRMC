@@ -414,6 +414,10 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
     // （candidate_branch/base_sha/run_id）——缺=拒点火 fail-closed+journal candidate_three_missing。
     // 通过+首次消费 → flag==='test' 时 evolve_attempts+1+journal evolve_attempt（原 loop 内
     // built 面语义复原·防 8 次上限规则静默退化）。_returnConsumed 保同 run 内幂等。
+    // D-1 修（PM 2026-12-02 05:15 裁·到期关）：消费戳**落盘**（runDir/.return-point-consumed.json·
+    // 一纸一轮戳形）——跨 run 崩溃重启不记忆=内存态缺陷→evolve 虚高→8 次上限提前熔断（N=2 敏感）。
+    // 戳命中（candidate_branch 同）=已消费→skip；未命中且 closeout ready→断言+消费+写戳。
+    const _stampPath = path.join(String(params.runDir ?? ''), '.return-point-consumed.json');
     if (!_returnConsumed) {
       const _coPath = path.join(String(params.runDir ?? ''), 'closeout.json');
       if (existsSync(_coPath)) {
@@ -421,6 +425,19 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
           const _co = JSON.parse(readFileSync(_coPath, 'utf8')) as Record<string, unknown>;
           if (String(_co.overall ?? '') === 'ready') {
             _returnConsumed = true;
+            let _alreadyDone = false;
+            // D-1：戳先判后写（命中同 candidate_branch=已消费 skip）
+            try {
+              if (existsSync(_stampPath)) {
+                const _st = JSON.parse(readFileSync(_stampPath, 'utf8')) as Record<string, unknown>;
+                if (String(_st.candidate_branch ?? '') === String(((_co.candidate ?? {}) as Record<string, unknown>).candidate_branch ?? '')) {
+                  _returnConsumed = true;
+                  _alreadyDone = true;
+                  appendStateJournal(String(params.runDir ?? ''), { event: 'return_point_already_consumed', candidate_branch: _st.candidate_branch ?? null });
+                }
+              }
+            } catch { /* 戳读败零阻断 */ }
+            if (_alreadyDone) { /* 已消费：跳过断言/计数（D-1） */ } else {
             const _cand = ((_co.candidate ?? {}) as Record<string, unknown>);
             const _three = [String(_cand.candidate_branch ?? ''), String(_cand.base_sha ?? ''), String(_cand.run_id ?? '')];
             if (_three.some((v) => !v)) {
@@ -438,6 +455,10 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
               writeRunnerState(io, st);
             }
             appendStateJournal(String(params.runDir ?? ''), { event: 'return_point_consumed', candidate_branch: _three[0], base_sha: _three[1], run_id: _three[2] });
+            try {
+              writeFileSync(_stampPath, JSON.stringify({ candidate_branch: _three[0], base_sha: _three[1], run_id: _three[2], consumed_at: io.nowIso() }, null, 2) + String.fromCharCode(10), 'utf8');
+            } catch { /* 戳写败零阻断（留痕不阻轮） */ }
+            }   // end !_alreadyDone（D-1 消费面）
           }
         } catch { /* closeout 读败零阻断（留痕不阻轮） */ }
       }

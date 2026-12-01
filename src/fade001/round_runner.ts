@@ -406,6 +406,15 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
     // 兼容面（如实注·候 CTO 裁）：联审缺席（runDir 未设/联审脚本缺→grade null）时 fallback 链
     // verdict=loop_exit——真实运行联审每轮跑（runDir 恒设）→双维主导；测试/直连面无联审面
     const _exitFallback = _jGrade === null && verdict === 'loop_exit';
+    // CTO 10:04 必加 B（生产面守卫）：runDir 已设（生产运行）且 grade null → 联审缺席=异常告警
+    // （把「真实运行联审每轮跑」假设变成可验事实·不静默走 fallback）
+    if (typeof params.runDir === 'string' && params.runDir && _jGrade === null) {
+      appendStateJournal(String(params.runDir), { event: 'joint_review_absent_in_prod', verdict });
+    }
+    if (_exitFallback) {
+      // CTO 10:04 必加 A：fallback 退出留痕（非双维退出审计可见——verdict=十段链 aggregate 判决）
+      appendStateJournal(String(params.runDir ?? ''), { event: 'exit_fallback_chain_verdict', verdict });
+    }
     if (_bothHighExit || _exitFallback) {                        // 双维 >95=prod（统一口径·fallback 兼容面）
       st.test_consecutive_rounds = 0;   // A 件 ③b：退出 test 清连续计数
       st.evolve_attempts = 0;           // DP-014-1：回 prod 清零进化计数
@@ -458,6 +467,8 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
       await tryCharterMount(io, st, params);
       // 落下迭代
     } // test=直进下轮迭代（不候裁决）
+    // DP-014-4（M2-1 骨架 §四）：test 态无已签件→生成 1 件草稿（FADE_CHARTER_AUTOGEN=1 时）
+    try { await maybeAutogenDraft(io, st, params, String(params.runDir ?? '')); } catch { /* 生成面零阻断 */ }
     // ── DP-057b：任务书执行接线（链外独立步·COS 代裁·L431/L434 之间）——三态逐轮落目录·fail-open ──
     try {
       const bs = await runCharterBuild(io, st, params, String(params.runDir ?? ''));
@@ -1223,6 +1234,44 @@ export function buildHintOf(it: Record<string, unknown>): string {
   if (typeof h === 'string' && h.trim()) return h;
   const t = it.target;
   return typeof t === 'string' && t.trim() ? t : '';
+}
+
+/** DP-014-4（P2·M2-1 骨架 TMV cf2210aee §四接入点）：test 态无已签件且 evolve<8 → 生成 1 件草稿。
+ *  特征开关 FADE_CHARTER_AUTOGEN=1（缺省关）。生成=python charter_draft_gen（template 形·零模型调用
+ *  ——dsh 引擎形候河源二期·CTO 复核面「走 dsh 代理不裸跑」在 template 形=不调任何模型更保守）。
+ *  成功 journal charter_draft_ready·失败 journal charter_draft_rejected{code}·本轮不施工（等签）。 */
+export async function maybeAutogenDraft(io: RoundRunnerIo, st: RunnerState, params: RoundParams, runDir: string): Promise<void> {
+  if (process.env.FADE_CHARTER_AUTOGEN !== '1') return;
+  const flag = readFlag(io).flag;
+  if (flag !== 'test') return;
+  if ((st.evolve_attempts ?? 0) >= 8) return;
+  const week = String(params.fromWeek ?? '');
+  const tmvRootS = String(params.tmvRoot ?? '');
+  const runId = String(params.run_id ?? '');
+  if (!tmvRootS || !runId || !runDir) return;
+  const stagingRoot = path.join(tmvRootS, 'docs', 'workflow', 'operating-records', week, 'charter-staging');
+  const stageDir = path.join(stagingRoot, runId);
+  if (existsSync(stageDir) && readdirSync(stageDir).some((f) => f.endsWith('.json'))) return;   // 有件=走施工/等签面
+  const tcRoot = String(process.env.TRICO_TC_ROOT ?? '');
+  if (!tcRoot) return;
+  const py = process.env.FADE_PYTHON ?? 'python3';
+  try {
+    const r = spawnSync(py, ['-m', 'runtime.cognition.charter_draft_gen',
+      '--run-dir', runDir, '--run-id', runId, '--staging-dir', stagingRoot,
+      '--evolve-attempts', String(st.evolve_attempts ?? 0)], {
+      cwd: tcRoot, encoding: 'utf8', timeout: 120_000,
+      env: { ...process.env, PYTHONPATH: appendPyPath(process.env.PYTHONPATH, tcRoot) },
+    });
+    if (r.status === 0) {
+      appendStateJournal(runDir, { event: 'charter_draft_ready', run_id: runId, attempts: st.evolve_attempts ?? 0 });
+    } else {
+      let code = '';
+      try { code = String((JSON.parse(String(r.stdout ?? '{}')) as Record<string, unknown>).code ?? ''); } catch { code = ''; }
+      appendStateJournal(runDir, { event: 'charter_draft_rejected', run_id: runId, code: code || `rc=${r.status}`, tail: String(r.stderr ?? '').slice(-200) });
+    }
+  } catch (e) {
+    appendStateJournal(runDir, { event: 'charter_draft_rejected', run_id: runId, code: 'spawn_error', detail: e instanceof Error ? e.message : String(e) });
+  }
 }
 
 export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params: RoundParams, runDir: string, charterOverride?: string, outsideLoop?: boolean, itemsRange?: string): Promise<BuildStepResult> {

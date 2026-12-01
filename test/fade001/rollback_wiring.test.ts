@@ -263,4 +263,36 @@ describe('DP-057b 回退引擎接线级演练', () => {
     const t6 = nextStateTransition('prod', { a: 90, b: 96 });
     assert.equal(t6?.rule, 'S7-prod-to-test');
   });
+  it('案K maybeAutogenDraft 门控：env 关/prod 态/evolve>=8/有件——四形零动作（不 spawn）', async () => {
+    const { maybeAutogenDraft } = await import('../../src/fade001/round_runner.ts');
+    const td = mkdtempSync(path.join(tmpdir(), 'mag-'));
+    try {
+      const queueRoot = path.join(td, 'q'); mkdirSync(path.join(queueRoot, 'state'), { recursive: true });
+      const runDir = path.join(td, 'run'); mkdirSync(runDir, { recursive: true });
+      const tmv = path.join(td, 'tmv'); mkdirSync(tmv, { recursive: true });
+      const io = { queueRoot, nowIso: () => 't', chainRunner: { run: async () => ({ ok: false }) } } as never;
+      const params = { run_id: 'k1', runDir, tmvRoot: tmv, from_week: '2026-W49' };   // runDir 空串面除外
+      const jp = path.join(runDir, 'chain-journal.jsonl');
+      // ① env 关（缺省）→ 零动作零 journal
+      await maybeAutogenDraft(io, { evolve_attempts: 0 } as never, params as never, runDir);
+      assert.ok(!existsSync(jp), 'env 关=零 journal');
+      // ② env 开但 prod 态→零动作
+      process.env.FADE_CHARTER_AUTOGEN = '1';
+      writeFileSync(path.join(queueRoot, 'state', 'flag.json'), JSON.stringify({ flag: 'prod' }));
+      try { await maybeAutogenDraft(io, { evolve_attempts: 0 } as never, params as never, runDir); } finally { delete process.env.FADE_CHARTER_AUTOGEN; }
+      assert.ok(!existsSync(jp), 'prod=零 journal');
+      // ③ env 开+test+evolve>=8→零动作
+      writeFileSync(path.join(queueRoot, 'state', 'flag.json'), JSON.stringify({ flag: 'test' }));
+      process.env.FADE_CHARTER_AUTOGEN = '1';
+      try { await maybeAutogenDraft(io, { evolve_attempts: 8 } as never, params as never, runDir); } finally { delete process.env.FADE_CHARTER_AUTOGEN; }
+      assert.ok(!existsSync(jp), 'evolve>=8=零 journal');
+      // ④ env 开+test+evolve<8+有已签件→零动作（不生成）
+      const stageDir = path.join(tmv, 'docs', 'workflow', 'operating-records', '2026-W49', 'charter-staging', 'k1');
+      mkdirSync(stageDir, { recursive: true });
+      writeFileSync(path.join(stageDir, 'TC-x.json'), '{}');
+      process.env.FADE_CHARTER_AUTOGEN = '1';
+      try { await maybeAutogenDraft(io, { evolve_attempts: 0 } as never, params as never, runDir); } finally { delete process.env.FADE_CHARTER_AUTOGEN; }
+      assert.ok(!existsSync(jp), '有件=零 journal（走施工/等签面）');
+    } finally { rmSync(td, { recursive: true, force: true }); }
+  });
 });

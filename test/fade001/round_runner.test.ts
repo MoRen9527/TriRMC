@@ -119,10 +119,11 @@ describe('F-2 四支路由', () => {
     const { runner, calls } = makeRunner([{ verdict: 'continue' }, { verdict: 'continue' }, { verdict: 'loop_exit' }]);
     const out = await runLoop(makeIo(root, runner), { params: { run_id: 'a1' } });
     assert.strictEqual(out.exit?.kind, 'prod');
-    // rounds_run 语义=完成迭代数（rounds+=1 在轮毕·EXIT return 轮不计）——照铸形
-    assert.strictEqual(out.rounds_run, 2);
-    assert.strictEqual(readRunnerState(makeIo(root, runner)).round_count, 2);  // EXIT 轮 count 零增（判序在增前）
-    assert.strictEqual(calls.length, 3);           // 发起链跑 3 次·完成迭代 2 轮
+    // b 修后语义（CTO 18:22 施工单）：test 态 EXIT defer 一轮——轮1/2 continue·轮3 loop_exit
+    // →pending（轮3 完成·施工步可达）→轮4 起始应用→prod（轮4 不跑链·不计 rounds）
+    assert.strictEqual(out.rounds_run, 3);
+    assert.strictEqual(readRunnerState(makeIo(root, runner)).round_count, 3);
+    assert.strictEqual(calls.length, 3);           // 发起链跑 3 次·完成迭代 3 轮
   });
   it('DP-009 #16 runId 贯穿轮层：链层 params.run_id→runner-state.run_id', async () => {
     seedFlag({ flag: 'debug', authority_ref: 'CEO令:x' });
@@ -239,7 +240,7 @@ test('DP-027 ⓑ M9 三态：test 熔断 / debug 不熔断 / prod 拦截', async
     assert.strictEqual(out.exit?.kind, 'prod');
     const vol = readFlagVol();
     assert.strictEqual(vol.flag, 'prod');
-    assert.strictEqual(vol.authority_ref, 'run:rd-exit');   // sanctioned 边 ref 可溯
+    assert.strictEqual(vol.authority_ref, 'run:rd-exit');   // debug 态立即边（sanctioned 边 ref 可溯）
   });
 });
 
@@ -384,7 +385,7 @@ describe('F-3 程序自动边唯一性', () => {
     // 全程唯一 flag 写=EXIT 轮一笔（轮 1 continue 零写·flag.json 若存在只可能来自 EXIT）
     const vol = readFlagVol();
     assert.strictEqual(vol.flag, 'prod');
-    assert.strictEqual(vol.authority_ref, 'run:rd-u1');
+    assert.strictEqual(vol.authority_ref, 'auto:s7:S7-test-to-prod');   // b 修后应用点形
     assert.strictEqual(vol.switched_at, NOW);
   });
   it(`F-3b EXIT_GATE 值面=${EXIT_GATE}（唯一程序边线值定谳）`, () => {
@@ -959,8 +960,15 @@ test('§七 五案：迁移表四态 + 人工无卷违例', async () => {
   assert.equal(nextStateTransition('test', { a: 95.1, b: 95.1 })?.to, 'prod');
   assert.equal(nextStateTransition('prod', { a: 95, b: 94 })?.rule, 'S7-prod-to-test');
   assert.equal(nextStateTransition('prod', { a: 96, b: 96 }), null);
-  assert.equal(nextStateTransition('test', { a: null, b: null, failStreak: 3 })?.rule, 'S7-test-to-debug');
+  // S7-ab 修（CTO 18:22 施工单②）：旧 failStreak 面规则废用→null；新规则直取 a/b 连续 N 轮
+  assert.equal(nextStateTransition('test', { a: null, b: null, failStreak: 3 }), null);
   assert.equal(nextStateTransition('test', { a: null, b: null, failStreak: 2 }), null);
+  assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 8 })?.rule, 'S7-test-to-debug-ab');
+  assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 7 }), null);
+  process.env.FADE_STATE_AB_N = '2';   // 测试期临时 2（CTO 施工单注）
+  try {
+    assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 2 })?.rule, 'S7-test-to-debug-ab');
+  } finally { delete process.env.FADE_STATE_AB_N; }
   assert.match(String(stateIntegrity({ flag_state: 'test' }, { flag: 'prod' })), /无卷变更/);
   assert.equal(stateIntegrity({ flag_state: 'test' }, { flag: 'test' }), null);
 });
@@ -985,18 +993,25 @@ test('§七 集成：test 态联审 96/96 → flag 升 prod + journal state_tran
   try {
     seedFlag({ flag: 'test' });
     const { runner } = makeRunner([{ verdict: 'continue' }]);
-    const st: RunnerState = { round_count: 3, resume_stage: null, flag_state: 'test' };
-    await runJointReviewHook(makeIo(root, runner), st, { runDir: rd, run_id: 's7' } as never);
+    // b 修后（CTO 18:22 施工单）：联审 96/96 在 test 态**只存 pending**·下轮起始应用——
+    // runLoop 集成面验：轮1 pending（施工步可达）·轮2 应用→prod 退出
+    const out = await runLoop(makeIo(root, runner), { params: { run_id: 's7', runDir: rd } } as never);
+    assert.strictEqual(out.exit?.kind, 'prod');
     const flagVol = JSON.parse(readFileSync(path.join(root, 'state', 'flag.json'), 'utf8'));
     assert.equal(flagVol.flag, 'prod');
-    assert.equal(st.flag_state, 'prod');
+    const st2 = readRunnerState(makeIo(root, runner));
+    assert.equal(st2.flag_state, 'prod');
+    assert.equal(st2.pending_state_transition, null);   // 已消费
     const jp = path.join(rd, 'chain-journal.jsonl');
     const events = readFileSync(jp, 'utf8').trim().split(String.fromCharCode(10)).map((x) => JSON.parse(x));
-    const tr = events.find((e) => e.event === 'state_transition');
-    assert.ok(tr);
-    assert.equal(tr.from, 'test');
-    assert.equal(tr.to, 'prod');
-    assert.deepEqual(tr.basis, [96, 96]);
+    const pend = events.find((e) => e.event === 'state_transition_pending');
+    assert.ok(pend, 'pending 留痕（轮1）');
+    assert.equal(pend.from, 'test');
+    assert.equal(pend.to, 'prod');
+    assert.deepEqual(pend.basis, [96, 96]);
+    const applied = events.find((e) => e.event === 'state_transition_applied');
+    assert.ok(applied, 'applied 留痕（轮2 起始）');
+    assert.equal(applied.rule, 'S7-test-to-prod');
   } finally {
     if (oldEnv.cog === undefined) delete process.env.TRICO_COGNITION_DIR; else process.env.TRICO_COGNITION_DIR = oldEnv.cog;
     if (oldEnv.py === undefined) delete process.env.FADE_PYTHON; else process.env.FADE_PYTHON = oldEnv.py;

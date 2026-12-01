@@ -60,6 +60,8 @@ export interface StateSignals {
   failN?: number;
   /** DP-014-1（P2·CEO 11-30 21:47 裁）：进化尝试次数（≠failStreak·施工成功但分未上去也计） */
   evolveAttempts?: number;
+  /** S7-ab（CTO 12-01 18:22 施工单②）：连续「a/b 未双>95」轮数（直取 joint-review·FADE_STATE_AB_N）。 */
+  testNoHighStreak?: number;
 }
 export interface StateTransition {
   from: FlagState;
@@ -108,9 +110,14 @@ export function nextStateTransition(current: FlagState, s: StateSignals): StateT
   if (current === 'test' && evA >= 8 && !(a !== null && b !== null && a > 95 && b > 95)) {
     return { from: 'test', to: 'debug', rule: 'S7-test-to-debug-evolve', basis: [a, b] };
   }
-  if (current === 'test' && failStreak >= n) {
-    return { from: 'test', to: 'debug', rule: 'S7-test-to-debug', basis: [a, b] };
+  // S7-ab 修（CTO 2026-12-01 18:22 施工单②·CEO 令）：旧 S7-test-to-debug（failStreak 面）**废用**
+  // （台账 1351：failStreak 转错对象）→ 新规则直取 joint-review a/b：连续 N 轮未双>95 → debug。
+  // N=FADE_STATE_AB_N（缺省 8·**测试期临时 2**：FADE_STATE_AB_N=2）。streak 由调用方按联审 grade 维护。
+  const _abN = Number(process.env.FADE_STATE_AB_N ?? '8') || 8;
+  if (current === 'test' && (s.testNoHighStreak ?? 0) >= _abN) {
+    return { from: 'test', to: 'debug', rule: 'S7-test-to-debug-ab', basis: [a, b] };
   }
+  void failStreak; void n;   // 旧 failStreak 面废用保留形（规则删·字段留向后兼容）
   return null;
 }
 
@@ -197,6 +204,11 @@ export interface RunnerState {
   build_wait_rounds?: number | null;       // DP-058-1 补②（r7 形）：字段 retired=置 null 释放形（waiting 取消·CTO 02:28 改判）
   prev_joint_avg?: number | null;          // 上一轮联审两对象均分（回退引擎回落判定基准）
   evolve_attempts?: number;                // DP-014-1（P2）：进化尝试次数（test 态每次施工+1·回 prod/debug→test 清零·≠fail_streak）
+  /** b 修（CTO 2026-12-01 18:22 施工单·CEO 令）：状态转换延后——联审判出的转态只存 pending·
+   *  下一轮起始应用（setFlag+journal state_transition_applied）→本轮施工步可达。 */
+  pending_state_transition?: { from: FlagState; to: FlagState; rule: string; basis: (number | null)[] } | null;
+  /** S7-ab 修（CTO 施工单②）：连续「a/b 未双>95」轮数（直取 joint-review·不跨层）·FADE_STATE_AB_N 缺省 8。 */
+  test_no_high_streak?: number;
   // P4 批准权载体（CTO 卷 be7afadff §二·CEO 决议戊）：任务书派生链的审批挂载面
   pending_charter_ref?: string | null;     // 待批任务书引用（派生任务书生成后挂载）
   // DP-014 守卫双修（CTO 规格 2026-11-23）：pending 所属 runId（跨 run 判重锚·旧 run 残留不挡新联审）
@@ -387,6 +399,24 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
   const resumeStage = st.resume_stage ?? null;
 
   for (;;) { // while True（D1 §一）
+    // b 修（CTO 2026-12-01 18:22 施工单·CEO 令）：应用上轮 pending 转态（本轮起始·EXIT 轮不计 rounds）
+    if (st.pending_state_transition) {
+      const _pt = st.pending_state_transition;
+      if (_pt.rule === 'S7-test-to-prod' || _pt.rule === 'S7-debug-to-test' || _pt.rule === 'S7-test-to-debug-evolve' || _pt.rule === 'S7-test-to-debug-ab') {
+        st.evolve_attempts = 0;
+      }
+      if (_pt.to === 'prod') st.test_consecutive_rounds = 0;
+      setFlag(io, _pt.to, `auto:s7:${_pt.rule}`, st);
+      st.flag_state = _pt.to;
+      st.flag_since_round = st.round_count;
+      st.pending_state_transition = null;
+      writeRunnerState(io, st);
+      appendStateJournal(String(params.runDir ?? ''), { event: 'state_transition_applied', from: _pt.from, to: _pt.to, rule: _pt.rule, basis: _pt.basis });
+      if (_pt.to === 'prod') {
+        if ((st.fail_streak ?? 0) !== 0) { st.fail_streak = 0; writeRunnerState(io, st); }
+        return { exit: { kind: 'prod', detail: `EXIT(deferred ${_pt.rule})→prod` }, rounds_run: rounds, rounds_started: roundsStarted, final_state: st };
+      }
+    }
     roundsStarted += 1;   // DP-037/T5：每轮尝试即计
     const run = await io.chainRunner.run(params, resumeStage);   // 十段链+Skill 段程序化 spawn（节 4 接装）
     if (!run.ok) {                                               // 款三纪律：段报错停 fail-closed
@@ -416,12 +446,21 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
       appendStateJournal(String(params.runDir ?? ''), { event: 'exit_fallback_chain_verdict', verdict });
     }
     if (_bothHighExit || _exitFallback) {                        // 双维 >95=prod（统一口径·fallback 兼容面）
-      st.test_consecutive_rounds = 0;   // A 件 ③b：退出 test 清连续计数
-      st.evolve_attempts = 0;           // DP-014-1：回 prod 清零进化计数
-      setFlag(io, 'prod', `run:${run.run_dir}`);                 // 唯一程序自动边（EXIT2·sanctioned）
-      if ((st.fail_streak ?? 0) !== 0) { st.fail_streak = 0; }
-      writeRunnerState(io, st);
-      return { exit: { kind: 'prod', detail: `EXIT dual>${EXIT_GATE}→prod（ref=${run.run_dir}）` }, rounds_run: rounds, rounds_started: roundsStarted, final_state: st };
+      if (flagVol.flag === 'test') {
+        // b 修（CTO 18:22 施工单·CEO 令）：test 态联审不立即转态——只存 pending·下轮起始应用
+        // （本轮施工步可达=进化不被转产截断）
+        st.pending_state_transition = { from: 'test', to: 'prod', rule: 'S7-test-to-prod', basis: [_jGrade?.a ?? null, _jGrade?.b ?? null] };
+        appendStateJournal(String(params.runDir ?? ''), { event: 'state_transition_pending', from: 'test', to: 'prod', rule: 'S7-test-to-prod', ref: run.run_dir });
+        writeRunnerState(io, st);
+        // 不 return——继续本轮（施工步可达）
+      } else {
+        st.test_consecutive_rounds = 0;   // A 件 ③b：退出 test 清连续计数
+        st.evolve_attempts = 0;           // DP-014-1：回 prod 清零进化计数
+        setFlag(io, 'prod', `run:${run.run_dir}`);                 // 唯一程序自动边（EXIT2·sanctioned）
+        if ((st.fail_streak ?? 0) !== 0) { st.fail_streak = 0; }
+        writeRunnerState(io, st);
+        return { exit: { kind: 'prod', detail: `EXIT dual>${EXIT_GATE}→prod（ref=${run.run_dir}）` }, rounds_run: rounds, rounds_started: roundsStarted, final_state: st };
+      }
     }
     // DP-027 ⓑ（CTO 裁）：M9 FUSE 按态收窄——仅 test 态熔断；debug 不熔断（审批步 M4-v2 节流为界·如实注）；prod 不入 loop（起跑拦截既有）
     // §七⑤：人工改 state 无卷校验（runner-state.flag_state vs flag.json·violation 记 journal 零阻断）
@@ -622,24 +661,24 @@ export async function runJointReviewHook(io: RoundRunnerIo, st: RunnerState, par
   // ── §七 state 自动升降级（CTO 方案 af3575af5·判据源=进化轴 A/B）──
   try {
     const _cur = readFlag(io).flag;
+    // S7-ab（施工单②）：streak 维护——本轮联审 a/b 双>95→清 0；否则 +1（直取 joint-review·不跨层）
+    if (grade.a !== null && grade.b !== null) {
+      st.test_no_high_streak = (grade.a > 95 && grade.b > 95) ? 0 : (st.test_no_high_streak ?? 0) + 1;
+    }
     const _tr = nextStateTransition(_cur, {
       a: grade.a, b: grade.b, failStreak: st.fail_streak ?? 0,
       failN: Number(process.env.FADE_STATE_FAIL_N ?? '3'),
       evolveAttempts: st.evolve_attempts ?? 0,   // DP-014-1：8 次上限规则输入
+      testNoHighStreak: st.test_no_high_streak ?? 0,   // S7-ab 输入
     });
     if (_tr) {
-      // DP-014-1：回 prod / debug→test 清零进化计数（S7-test-to-debug-evolve 转 debug 时清——
-      // 再回 test 从 0 起算·公式见 P2 §三「回 prod·evolve_attempts 清零」+debug→test 同）
-      if (_tr.rule === 'S7-test-to-prod' || _tr.rule === 'S7-debug-to-test' || _tr.rule === 'S7-test-to-debug-evolve') {
-        st.evolve_attempts = 0;
-      }
-      setFlag(io, _tr.to, `auto:s7:${_tr.rule}`, st);
-      st.flag_state = _tr.to;
-      st.flag_since_round = st.round_count;
+      // b 修（CTO 18:22 施工单）：**只存 pending 不立即 setFlag**——下轮起始统一应用
+      // （清零语义/flag 面/应用 journal 全在下轮应用点；本轮施工步可达）
+      st.pending_state_transition = _tr;
       writeRunnerState(io, st);
-      appendStateJournal(runDir, { event: 'state_transition', from: _tr.from, to: _tr.to,
+      appendStateJournal(runDir, { event: 'state_transition_pending', from: _tr.from, to: _tr.to,
         basis: _tr.basis, rule: _tr.rule });
-      console.error(`[fade001:state] transition ${_tr.from}->${_tr.to} (${_tr.rule}) basis=${JSON.stringify(_tr.basis)}`);
+      console.error(`[fade001:state] pending ${_tr.from}->${_tr.to} (${_tr.rule}) basis=${JSON.stringify(_tr.basis)}`);
     } else {
       appendStateJournal(runDir, { event: 'state_check', current: _cur,
         basis: [grade.a, grade.b], rule: null });

@@ -458,6 +458,9 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
     const verdict = run.aggregate.verdict;
     // ── v7 轮末钩（CTO ce26401a9·loop 层）：十段全毕 → 七席联审（两对象）→opinions→生成器→pending ──
     const _jr = await runJointReviewHook(io, st, params);
+    // ── v2.4.0 批后钩（CEO 20:39 令·形件 §一.3 交出点）：hook 返回后无条件挂载/派发——
+    // 每轮执行·不依赖 debug 态（施工移 loop 外·派工即交·runLoop 并行继续）。fail-open 零阻断。
+    try { await mountAndDispatch(io, st, params); } catch { /* 交接面零阻断 */ }
     // DP-014-1（P2·CTO 裁 §五段二）：EXIT 统一双维口径（a>95&&b>95）——均分 loop_exit 退役
     // （均分 95 可能 a=100/b=90 → prod→test 立刻拉回=抖动空转实锚）
     const _jGrade = (_jr && typeof _jr === 'object' && 'grade' in _jr) ? (_jr as { grade: JointGrade }).grade : null;
@@ -537,28 +540,19 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
       if (ruling === 'absent') {
         return { exit: null, rounds_run: rounds, rounds_started: roundsStarted, final_state: st }; // 挂起（不迭代·fail-closed·候裁决投递）
       }
-      // continue=批准 → 挂载 choreography（CTO 裁：批准后挂树·发布行为·拾取面可见）
-      await tryCharterMount(io, st, params);
+      // continue=批准 → 挂载+派发（v2.4.0：debug 块保留调用·主交接点=批后钩 mountAndDispatch）
+      await mountAndDispatch(io, st, params);
       // 落下迭代
     } // test=直进下轮迭代（不候裁决）
     // DP-014-4（M2-1 骨架 §四）：test 态无已签件→生成 1 件草稿（FADE_CHARTER_AUTOGEN=1 时）
     try { await maybeAutogenDraft(io, st, params, String(params.runDir ?? '')); } catch { /* 生成面零阻断 */ }
-    // ── DP-057b：任务书执行接线（链外独立步·COS 代裁·L431/L434 之间）——三态逐轮落目录·fail-open ──
-    try {
-      const bs = await runCharterBuild(io, st, params, String(params.runDir ?? ''));
-      appendStateJournal(String(params.runDir ?? ''), { event: 'charter_build', action: bs.action, reason: bs.reason, branch: bs.branch ?? null });
-      // DP-014-1（P2 §六.4）：test 态 built=进化一次——evolve_attempts+1+journal evolve_attempt
-      if (bs.action === 'built' && readFlag(io).flag === 'test') {
-        const _from = st.evolve_attempts ?? 0;
-        st.evolve_attempts = _from + 1;
-        appendStateJournal(String(params.runDir ?? ''), {
-          event: 'evolve_attempt', from: _from, to: st.evolve_attempts,
-          attempts: st.evolve_attempts, grade: st.prev_joint_avg ?? null,
-        });
-        writeRunnerState(io, st);
-      }
-    } catch (e) {
-      console.error(`[fade001:charter-build] step failed (fail-open·不阻下轮): ${e instanceof Error ? e.message : String(e)}`);
+    // ── DP-017 时序改造（CEO 20:39 令·v2.4.0 §二 #1）：施工移 loop 外（席位协作·COS 收口）——
+    // 本块只记「待施工」语义（悬挂标记·供外部拾取 dispatch 面），**不再机器 spawn**；
+    // runCharterBuild 保留为独立入口（供席位/COS 调用·函数本体零改）。
+    // 如实注债（候 CTO 判落点）：evolve_attempts+1 原挂「loop 内 built」面——施工移外后
+    // 计数载体=外部收口面（cos_closeout ready/候选 bind 时 +1？）·本笔暂缺·P3-v2 债登记。
+    if (readFlag(io).flag === 'test') {
+      appendStateJournal(String(params.runDir ?? ''), { event: 'build_pending_external', run_id: String(params.run_id ?? '') });
     }
     // 铸件族窗 clear-write 修形（CTO 裁·2026-11-22 A 部署）：resume 轮毕清写——防放行态下二次点火
     // 陈旧 resume_stage 静默跳段（三形态实锤：continue 轮毕不清→同段重复→FUSE）。写前清=fail-safe 形。
@@ -1032,6 +1026,38 @@ export function normWeek(w: unknown): string | null {
   const s = typeof w === 'string' ? w.trim() : '';
   if (/^\d{4}-W\d{2}$/.test(s)) return s;
   return null;
+}
+
+/** DP-017 时序改造 v2.4.0（CEO 20:39 令·形件 §二 #2）：批后挂载/派发——**不依赖 debug 态**
+ *  （批后动作·runJointReviewHook 返回后无条件调用=交接点 §一.3 交出点）。
+ *  = tryCharterMount（挂载原逻辑·保留）+ 拾取派发（charter_pickup --dispatch·两账幂等·
+ *  deliver 后 wake 必跟由 Python 件内保证）。debug 块保留调用（向后兼容）。
+ *  fail-open：派发面异常零阻断（留痕不阻轮）。 */
+export async function mountAndDispatch(io: RoundRunnerIo, st: RunnerState, params: RoundParams): Promise<void> {
+  await tryCharterMount(io, st, params);
+  try {
+    const cog = process.env.TRICO_COGNITION_DIR ?? '';
+    if (!cog) return;
+    const tcRoot = path.dirname(path.dirname(cog));   // <TC> 根（同 runJointReviewHook 形）
+    const py = process.env.FADE_PYTHON ?? 'python3';
+    const runDirS = String(params.runDir ?? '');
+    const week = normWeek(params.toWeek);
+    const tmvRootS = String(params.tmvRoot ?? '');
+    if (!tmvRootS || !week) return;
+    const stagingRoot = path.join(tmvRootS, 'docs', 'workflow', 'operating-records', week, 'charter-staging');
+    if (!existsSync(stagingRoot)) return;
+    const statePath = path.join(runDirS || '.', 'pickup-state.json');
+    const r = spawnSync(py, ['-m', 'runtime.cognition.charter_pickup', '--dispatch',
+      '--staging-dir', stagingRoot, '--state', statePath, '--run-dir', runDirS || stagingRoot], {
+      cwd: tcRoot, encoding: 'utf8', timeout: 60_000,
+      env: { ...process.env, PYTHONPATH: appendPyPath(process.env.PYTHONPATH, tcRoot) },
+    });
+    let stats: Record<string, unknown> = {};
+    try { stats = JSON.parse(String(r.stdout ?? '{}')) as Record<string, unknown>; } catch { stats = {}; }
+    if (Number(stats.dispatched ?? 0) > 0) {
+      appendStateJournal(runDirS, { event: 'mount_dispatch', dispatched: stats.dispatched, cards: stats.cards ?? 0 });
+    }
+  } catch { /* 派发面零阻断（fail-open·留痕由 Python 件 journal 承载） */ }
 }
 
 /** @internal P4 挂载 choreography（CTO 裁 2026-11-21·第三形）：CEO 批准后任务书挂

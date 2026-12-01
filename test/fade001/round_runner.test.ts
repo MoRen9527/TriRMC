@@ -649,7 +649,7 @@ test('P4 挂载 choreography（CTO 裁第三形）：批准后挂树复制形/�
   try {
     const io = makeIo(root, makeRunner([]), undefined);
     const st: any = { round_count: 1 };
-    const params = { run_id: 'm1', runDir, tmvRoot: tmv, fromWeek: '2026-W47' };
+    const params = { run_id: 'm1', runDir, tmvRoot: tmv, fromWeek: '2026-W47', toWeek: '2026-W47' };   // R3：挂载/staging 取 toWeek 长格式
     // no-op：无 pending ref
     await tryCharterMount(io, st, params);
     assert.equal(st.charter_approval, undefined);
@@ -662,6 +662,11 @@ test('P4 挂载 choreography（CTO 裁第三形）：批准后挂树复制形/�
     writeFileSync(charter, JSON.stringify(baseDoc, null, 2) + '\n', 'utf8');
     assert.equal(charterGateCheck(readFileSync(charter)).code, 'PASS', 'fixture 自证=过门形态');
     st.pending_charter_ref = charter;
+    // R5（CTO 施工单）：消费方在位断言——造 cogDir+charter_pickup.py（不存在=不挂是设计）
+    const cogDir = mkdtempSync(path.join(tmpdir(), 'rr-cog-'));
+    writeFileSync(path.join(cogDir, 'charter_pickup.py'), '');
+    const _oldCog = process.env.TRICO_COGNITION_DIR;
+    process.env.TRICO_COGNITION_DIR = cogDir;
     st.charter_approval = 'CEO';  // 待批态
     const mErrs: string[] = [];
     const oErr = console.error;

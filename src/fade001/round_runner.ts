@@ -887,10 +887,13 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
     // 生成、写件、**落暂存成束**（任务书连同来源件同束·断言全部束内仓内相对路径·原件只进溯源字段）、
     // 记待批——批门只在消费处判（挂载步/施工步·两处已加）。失败只留痕不阻轮。
     try {
-      const week = String(params.fromWeek ?? '');
+      // R3 修（CTO 施工单）：toWeek（服务下一轮）+长格式归一（短形→null→fail-closed 拒+journal）
+      const week = normWeek(params.toWeek);
       const runId = String(params.run_id ?? 'unknown');
       const tmvRootS = String(params.tmvRoot ?? '');
-      if (tmvRootS) {
+      if (!week) {
+        appendStateJournal(String(params.runDir ?? ''), { event: 'week_format_invalid', where: 'charter-staging', got: String(params.toWeek ?? '') });
+      } else if (tmvRootS) {
         // 修9：暂存仓=本仓（TMV·当周目录——挂载步已用的同仓根参数），非 TriCompany
         const stageDir = path.join(tmvRootS, 'docs', 'workflow', 'operating-records', week, 'charter-staging', runId);
         mkdirSync(stageDir, { recursive: true });
@@ -984,6 +987,15 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
   }
 }
 
+// ── R3 定形（CTO 2026-12-01 施工单）：周格式归一 normWeek ─────────────────────
+// 长格式 ^\d{4}-W\d{2}$ 原样返回；短格式（W48 类）→ null（调用方 fail-closed 拒+
+// journal week_format_invalid·不猜年——今晚实害=短形目录 W48/charter-staging 两笔）。
+export function normWeek(w: unknown): string | null {
+  const s = typeof w === 'string' ? w.trim() : '';
+  if (/^\d{4}-W\d{2}$/.test(s)) return s;
+  return null;
+}
+
 /** @internal P4 挂载 choreography（CTO 裁 2026-11-21·第三形）：CEO 批准后任务书挂
  *  trees/<week>/trees/fade001-evolve-<ts>/（复制形·拾取面扫描要实体）。链序=生成→CEO 批→挂载→拾取
  *  （挂树=发布行为·未批不发布）；三形照役：fail-closed（失败=state 不动+stderr）/幂等（APPROVED_* 不重复）/
@@ -991,6 +1003,20 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
 export async function tryCharterMount(io: RoundRunnerIo, st: RunnerState, params: RoundParams): Promise<void> {
   if (!st.pending_charter_ref || !existsSync(st.pending_charter_ref)) return;
   if (st.charter_approval === 'APPROVED_CEO' || st.charter_approval === 'APPROVED_COS') return;  // 幂等
+  // R5 修（CTO 12-01 施工单·消费方在位断言）：拾取器=charter_pickup.py（TRICO_COGNITION_DIR 下
+  // 存在即在位）。不存在→告警+mount_skipped_no_consumer+不挂（fail 早：不静默生产无消费者实体；
+  // 调度面 daemon cron 记 P3-v2 债首版不查）。env 未设→不挂（fail-closed）。
+  const cogDir = process.env.TRICO_COGNITION_DIR ?? '';
+  if (!cogDir) {
+    appendStateJournal(String(params.runDir ?? ''), { event: 'mount_skipped_no_consumer', reason: 'TRICO_COGNITION_DIR unset' });
+    console.error('[fade001:charter-mount] TRICO_COGNITION_DIR unset（fail-closed·不挂）');
+    return;
+  }
+  if (!existsSync(path.join(cogDir, 'charter_pickup.py'))) {
+    appendStateJournal(String(params.runDir ?? ''), { event: 'mount_skipped_no_consumer', reason: 'charter_pickup.py absent', cog_dir: cogDir });
+    console.error(`[fade001:charter-mount] 消费方不在位（${path.join(cogDir, 'charter_pickup.py')} 缺）——不挂（R5 fail 早）`);
+    return;
+  }
   // 签批通路·段三（定形卷 §3·过门才暴露）：挂载步先过批门再挂进拾取面（fail-closed 不挂）
   try {
     const g = charterGateCheck(readFileSync(st.pending_charter_ref));
@@ -1002,9 +1028,13 @@ export async function tryCharterMount(io: RoundRunnerIo, st: RunnerState, params
     console.error(`[fade001:charter-mount] gate check failed (fail-closed): ${e instanceof Error ? e.message : String(e)}`);
     return;
   }
+  // R3 修：toWeek（服务下一轮）+长格式归一（短形→null→fail-closed）
   const tmvRoot = typeof params.tmvRoot === 'string' ? params.tmvRoot : '';
-  const week = typeof params.fromWeek === 'string' ? params.fromWeek : '';
-  if (!tmvRoot || !week) { console.error('[fade001:charter-mount] tmvRoot/fromWeek missing (fail-closed)'); return; }
+  const week = normWeek(params.toWeek);
+  if (!tmvRoot || !week) {
+    appendStateJournal(String(params.runDir ?? ''), { event: 'week_format_invalid', where: 'charter-mount', got: String(params.toWeek ?? '') });
+    console.error('[fade001:charter-mount] tmvRoot/toWeek(长格式) missing (fail-closed)'); return;
+  }
   const stamp = io.nowIso().replace(/[-:.]/g, '');
   const dir = path.join(tmvRoot, 'docs', 'workflow', 'operating-records', week, 'trees', `fade001-evolve-${stamp}`);
   try {
@@ -1012,6 +1042,41 @@ export async function tryCharterMount(io: RoundRunnerIo, st: RunnerState, params
     copyFileSync(st.pending_charter_ref, path.join(dir, path.basename(st.pending_charter_ref)));
     st.charter_approval = st.charter_approval === 'COS' ? 'APPROVED_COS' : 'APPROVED_CEO';
     writeRunnerState(io, st);
+    // R1（CTO 施工单·TMV 65b5ba089）：mount-manifest.json 落树——R5 断言先于本段（不挂=无 manifest）。
+    // Z2 对表钉死：charter_sha16==cao_approval.content_sha256_16==source.snapshot_sha256 前 16（三处同；
+    // 快照值取签批指纹列化面——原件 bytes sha 与规范指纹不等故字段填指纹值·本义候 CTO 勘）。
+    // 候选三元与 closeout 同值面=候选未产→三元空串+journal manifest_candidate_pending。
+    try {
+      const cdoc = JSON.parse(readFileSync(st.pending_charter_ref, 'utf8')) as Record<string, unknown>;
+      const cao16 = String(((cdoc.cao_approval as Record<string, unknown> | undefined)?.content_sha256_16) ?? '');
+      const charterSha16 = cao16.slice(0, 16);
+      const itemsCount = Array.isArray(cdoc.items) ? (cdoc.items as unknown[]).length : 0;
+      const candBranch = String(st.last_build_branch ?? '');
+      const candBase = String(st.last_build_base ?? '');
+      let headSha = '';
+      try { headSha = execFileSync('git', ['-C', tmvRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { headSha = ''; }
+      const manifest: Record<string, unknown> = {
+        manifest_version: '1.0.0',
+        run_id: String(params.run_id ?? ''),
+        task_id: String(cdoc.task_id ?? ''),
+        candidate_branch: candBranch,
+        base_sha: candBase || headSha,
+        charter_ref: `TriMetaverse/${path.relative(tmvRoot, path.join(dir, path.basename(st.pending_charter_ref))).replace(/\\/g, '/')}`,
+        charter_sha16: charterSha16,
+        mounted_at: io.nowIso(),
+        items_count: itemsCount,
+        source: {
+          staging_path: `TriMetaverse/${path.relative(tmvRoot, st.pending_charter_ref).replace(/\\/g, '/')}`,
+          snapshot_sha256: charterSha16,   // Z2：三处同（取签批指纹前 16）
+        },
+      };
+      if (!candBranch || !candBase) {
+        appendStateJournal(String(params.runDir ?? ''), { event: 'manifest_candidate_pending', run_id: String(params.run_id ?? '') });
+      }
+      writeFileSync(path.join(dir, 'mount-manifest.json'), JSON.stringify(manifest, null, 2) + String.fromCharCode(10), 'utf8');
+    } catch (e) {
+      console.error(`[fade001:charter-mount] manifest write failed (留痕不阻): ${e instanceof Error ? e.message : String(e)}`);
+    }
   } catch (e) {
     console.error(`[fade001:charter-mount] mount failed (fail-closed): ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -1287,10 +1352,10 @@ export async function maybeAutogenDraft(io: RoundRunnerIo, st: RunnerState, para
   const flag = readFlag(io).flag;
   if (flag !== 'test') return;
   if ((st.evolve_attempts ?? 0) >= 8) return;
-  const week = String(params.fromWeek ?? '');
+  const week = normWeek(params.toWeek);   // R3：toWeek+长格式（短形=null→静默早退·生成面零阻断）
   const tmvRootS = String(params.tmvRoot ?? '');
   const runId = String(params.run_id ?? '');
-  if (!tmvRootS || !runId || !runDir) return;
+  if (!tmvRootS || !runId || !runDir || !week) return;
   const stagingRoot = path.join(tmvRootS, 'docs', 'workflow', 'operating-records', week, 'charter-staging');
   const stageDir = path.join(stagingRoot, runId);
   if (existsSync(stageDir) && readdirSync(stageDir).some((f) => f.endsWith('.json'))) return;   // 有件=走施工/等签面
@@ -1359,9 +1424,9 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   if (!charterRef) {
     // 修3+修4（CTO 复核）：消费仓=段一用的**本仓**（tmvRoot——束落在本仓当周目录）·先拉取；
     // 文件名不猜——扫束目录下**全部 JSON**·取过批门的那个。
-    const week = String(params.fromWeek ?? '');
+    const week = normWeek(params.toWeek);   // R3：toWeek+长格式（短形=null→束面跳过·skip 留痕）
     const tmvRootS = String(params.tmvRoot ?? '');
-    if (tmvRootS) {
+    if (tmvRootS && week) {
       try {
         spawnSync('git', ['-C', tmvRootS, 'pull', '--ff-only', 'origin', 'dev'], { encoding: 'utf8', timeout: 120_000 });
       } catch { /* 拉取失败不阻（束缺席→skip 留痕） */ }

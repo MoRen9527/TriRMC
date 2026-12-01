@@ -3,7 +3,7 @@
 // C 影子切采纳=清影子轮字段不回退／D 均分回落路（>10 回退·≤10 不回退且 prev 照更新）
 import assert from 'node:assert';
 import { describe, it, beforeEach, afterEach } from 'node:test';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -309,5 +309,80 @@ describe('DP-057b 回退引擎接线级演练', () => {
     // ⑤ synthetic-* 文件名前缀
     assert.ok(syntheticFileName('grade', '2026-12-01T13:36:00Z').startsWith('synthetic-grade-'));
     assert.ok(syntheticFileName('grade', '2026-12-01T13:36:00Z').endsWith('.json'));
+  });
+  it('案M R5 消费方在位断言+normWeek（R5 三形+周归一五形）', async () => {
+    const { normWeek, tryCharterMount } = await import('../../src/fade001/round_runner.ts');
+    const td = mkdtempSync(path.join(tmpdir(), 'r5-'));
+    try {
+      const queueRoot = path.join(td, 'q'); mkdirSync(path.join(queueRoot, 'state'), { recursive: true });
+      const io = { queueRoot, nowIso: () => '20261201T120000Z', chainRunner: { run: async () => ({ ok: false }) } } as never;
+      const tmv = path.join(td, 'tmv'); mkdirSync(path.join(tmv, 'docs', 'workflow', 'operating-records', '2026-W49', 'trees'), { recursive: true });
+      const charter = path.join(td, 'c.json'); writeFileSync(charter, JSON.stringify({ task_id: 'TC-20261201-001', authorization: { status: 'approved' } }));
+      const st = { pending_charter_ref: charter, charter_approval: null, charter_run_id: 'r1', round_count: 0, resume_stage: null } as never;
+      const params = { run_id: 'r1', runDir: path.join(td, 'run'), tmvRoot: tmv, toWeek: '2026-W49' } as never;
+      mkdirSync(path.join(td, 'run'), { recursive: true });
+      // ① cogDir 未设→不挂（fail-closed）
+      delete process.env.TRICO_COGNITION_DIR;
+      await tryCharterMount(io, st, params);
+      assert.ok(!existsSync(path.join(tmv, 'docs', 'workflow', 'operating-records', '2026-W49', 'trees')) || readdirSync(path.join(tmv, 'docs', 'workflow', 'operating-records', '2026-W49', 'trees')).length === 0, '①env 未设=零新目录');
+      // ② 消费者不存在（cogDir 空）→mount_skipped_no_consumer+trees 零新目录
+      const cog = path.join(td, 'cog'); mkdirSync(cog, { recursive: true });
+      process.env.TRICO_COGNITION_DIR = cog;
+      await tryCharterMount(io, st, params);
+      const jp = path.join(td, 'run', 'chain-journal.jsonl');
+      const ev = existsSync(jp) ? readFileSync(jp, 'utf8').trim().split(String.fromCharCode(10)).map((x) => JSON.parse(x)) : [];
+      assert.ok(ev.some((e) => e.event === 'mount_skipped_no_consumer'), '②缺消费方=journal');
+      assert.equal(readdirSync(path.join(tmv, 'docs', 'workflow', 'operating-records', '2026-W49', 'trees')).length, 0, '②trees 零新目录');
+      // ③ 造空 charter_pickup.py→断言过→照常挂（回归；gate 面用桩件需过批门——gate 不过则不挂，属前置门非本断言）
+      const before3 = readFileSync(jp, 'utf8').trim().split(String.fromCharCode(10)).filter((l) => l.includes('charter_pickup.py')).length;
+      writeFileSync(path.join(cog, 'charter_pickup.py'), '');
+      await tryCharterMount(io, st, params);   // gate 面：charter 桩件非审批形→gate 拒=预期（R5 断言已过门）
+      const after3 = readFileSync(jp, 'utf8').trim().split(String.fromCharCode(10)).filter((l) => l.includes('charter_pickup.py')).length;
+      assert.equal(after3, before3, '③有消费方=不再新增缺报（累积 journal 比对式）');
+      // normWeek 五形
+      assert.equal(normWeek('2026-W48'), '2026-W48');
+      assert.equal(normWeek('W48'), null);
+      assert.equal(normWeek(''), null);
+      assert.equal(normWeek(undefined), null);
+      assert.equal(normWeek('2026-W48 '), '2026-W48');
+    } finally { delete process.env.TRICO_COGNITION_DIR; rmSync(td, { recursive: true, force: true }); }
+  });
+  it('案N R1 mount-manifest：Z2 三处同+候选 pending journal+字段齐', async () => {
+    const { tryCharterMount } = await import('../../src/fade001/round_runner.ts');
+    const { fingerprintBytes } = await import('../../src/fade001/charter_fingerprint.ts');
+    const td = mkdtempSync(path.join(tmpdir(), 'r1-'));
+    try {
+      const queueRoot = path.join(td, 'q'); mkdirSync(path.join(queueRoot, 'state'), { recursive: true });
+      const runDir = path.join(td, 'run'); mkdirSync(runDir, { recursive: true });
+      const io = { queueRoot, nowIso: () => '20261201T120000Z', chainRunner: { run: async () => ({ ok: false }) } } as never;
+      const tmv = path.join(td, 'tmv'); mkdirSync(tmv, { recursive: true });
+      const cog = path.join(td, 'cog'); mkdirSync(cog, { recursive: true });
+      writeFileSync(path.join(cog, 'charter_pickup.py'), '');
+      const _oc = process.env.TRICO_COGNITION_DIR; process.env.TRICO_COGNITION_DIR = cog;
+      try {
+        const baseDoc = { task_id: 'TC-20261201-001', items: [{ opinion_id: 'x' }], cao_approval: { approved: true, approver: 'CAO', approved_at: 't', commit: '', content_sha256_16: '' } };
+        const fp = fingerprintBytes(Buffer.from(JSON.stringify(baseDoc, null, 2) + String.fromCharCode(10), 'utf8'))[0];
+        baseDoc.cao_approval.content_sha256_16 = fp;
+        const charter = path.join(td, 'c.json');
+        writeFileSync(charter, JSON.stringify(baseDoc, null, 2) + String.fromCharCode(10), 'utf8');
+        const st = { pending_charter_ref: charter, charter_approval: 'CEO', charter_run_id: 'r1', round_count: 1, resume_stage: null } as never;
+        const params = { run_id: 'r1', runDir, tmvRoot: tmv, toWeek: '2026-W49' } as never;
+        await tryCharterMount(io, st, params);
+        const treesDir = path.join(tmv, 'docs', 'workflow', 'operating-records', '2026-W49', 'trees');
+        const evoDir = readdirSync(treesDir).find((d) => d.startsWith('fade001-evolve-'));
+        assert.ok(evoDir, '挂载目录在');
+        const mf = JSON.parse(readFileSync(path.join(treesDir, evoDir as string, 'mount-manifest.json'), 'utf8'));
+        assert.equal(mf.manifest_version, '1.0.0');
+        assert.equal(mf.task_id, 'TC-20261201-001');
+        assert.equal(mf.items_count, 1);
+        assert.equal(mf.charter_sha16, fp.slice(0, 16));
+        assert.equal(mf.source.snapshot_sha256, fp.slice(0, 16));   // Z2 三处同
+        assert.equal(mf.charter_sha16, baseDoc.cao_approval.content_sha256_16.slice(0, 16));
+        assert.ok(mf.charter_ref.startsWith('TriMetaverse/'));
+        const jp = path.join(runDir, 'chain-journal.jsonl');
+        const ev = existsSync(jp) ? readFileSync(jp, 'utf8') : '';
+        assert.ok(ev.includes('manifest_candidate_pending'), '候选未产=pending journal');
+      } finally { if (typeof _oc === 'string') process.env.TRICO_COGNITION_DIR = _oc; else delete process.env.TRICO_COGNITION_DIR; }
+    } finally { rmSync(td, { recursive: true, force: true }); }
   });
 });

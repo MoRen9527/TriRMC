@@ -399,6 +399,16 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
   const resumeStage = st.resume_stage ?? null;
 
   for (;;) { // while True（D1 §一）
+    // V2a（CTO 2026-12-01 21:26 裁·双面同写）：轮首基线对表 flag.json vs runner-state.flag_state——
+    // 不等→journal state_face_divergence_baseline+**以 flag.json（值席面）为准**同步续跑
+    {
+      const _fv0 = readFlag(io).flag;
+      if (st.flag_state && st.flag_state !== _fv0) {
+        appendStateJournal(String(params.runDir ?? ''), { event: 'state_face_divergence_baseline', flag_json: _fv0, state_face: st.flag_state });
+        st.flag_state = _fv0;
+        writeRunnerState(io, st);
+      }
+    }
     // b 修（CTO 2026-12-01 18:22 施工单·CEO 令）：应用上轮 pending 转态（本轮起始·EXIT 轮不计 rounds）
     if (st.pending_state_transition) {
       const _pt = st.pending_state_transition;
@@ -412,6 +422,11 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
       st.pending_state_transition = null;
       writeRunnerState(io, st);
       appendStateJournal(String(params.runDir ?? ''), { event: 'state_transition_applied', from: _pt.from, to: _pt.to, rule: _pt.rule, basis: _pt.basis });
+      // V2b（CTO 21:26 裁）：应用段后断言两面相等——不等→journal+fail-closed 拒
+      if (st.flag_state !== _pt.to || readFlag(io).flag !== _pt.to) {
+        appendStateJournal(String(params.runDir ?? ''), { event: 'state_face_divergence_post_apply', expect: _pt.to, flag_json: readFlag(io).flag, state_face: st.flag_state });
+        return { exit: { kind: 'failed', detail: `state_face_divergence_post_apply（expect=${_pt.to}）` }, rounds_run: rounds, rounds_started: roundsStarted, final_state: st };
+      }
       if (_pt.to === 'prod') {
         if ((st.fail_streak ?? 0) !== 0) { st.fail_streak = 0; writeRunnerState(io, st); }
         return { exit: { kind: 'prod', detail: `EXIT(deferred ${_pt.rule})→prod` }, rounds_run: rounds, rounds_started: roundsStarted, final_state: st };
@@ -672,6 +687,8 @@ export async function runJointReviewHook(io: RoundRunnerIo, st: RunnerState, par
       a: grade.a, b: grade.b, failStreak: st.fail_streak ?? 0,
       failN: Number(process.env.FADE_STATE_FAIL_N ?? '3'),
       evolveAttempts: st.evolve_attempts ?? 0,   // DP-014-1：8 次上限规则输入
+      // 入参映射：持久态 st.test_no_high_streak（snake·字段声明）→ 纯函数入参 s.testNoHighStreak
+      // （camel·StateSignals/S7-ab 判定）——两处都对·防「streak 永不累积」误读（CTO 21:28 注）
       testNoHighStreak: st.test_no_high_streak ?? 0,   // S7-ab 输入
     });
     if (_tr) {

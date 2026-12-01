@@ -388,4 +388,24 @@ describe('DP-057b 回退引擎接线级演练', () => {
       } finally { if (typeof _oc === 'string') process.env.TRICO_COGNITION_DIR = _oc; else delete process.env.TRICO_COGNITION_DIR; }
     } finally { rmSync(td, { recursive: true, force: true }); }
   });
+  it('案O V2 双面同写：轮首基线对表以 flag.json 为准+post_apply 断言（runLoop 集成）', async () => {
+    // seed 双面不等态：flag.json=test·runner-state.flag_state=debug → 轮首基线对表纠正+journal
+    const { runLoop } = await import('../../src/fade001/round_runner.ts');
+    const td = mkdtempSync(path.join(tmpdir(), 'v2-'));
+    try {
+      const queueRoot = path.join(td, 'q'); mkdirSync(path.join(queueRoot, 'state'), { recursive: true });
+      writeFileSync(path.join(queueRoot, 'state', 'flag.json'), JSON.stringify({ flag: 'test' }));
+      writeFileSync(path.join(queueRoot, 'state', 'runner-state.json'), JSON.stringify({ round_count: 0, resume_stage: null, flag_state: 'debug' }));
+      let calls = 0;
+      const io = { queueRoot, nowIso: () => '20261201T120000Z', chainRunner: { run: async () => { calls += 1; return { ok: true, run_dir: tempDirRun, aggregate: { verdict: 'continue' } }; } } } as never;
+      const tempDirRun = path.join(td, 'rd'); mkdirSync(tempDirRun, { recursive: true });
+      const out = await runLoop(io, { params: { run_id: 'v2', runDir: tempDirRun } } as never);
+      assert.ok(calls >= 1, '轮跑起');
+      const jp = path.join(tempDirRun, 'chain-journal.jsonl');
+      const ev = existsSync(jp) ? readFileSync(jp, 'utf8') : '';
+      assert.ok(ev.includes('state_face_divergence_baseline'), '基线对表纠正 journal');
+      const st = JSON.parse(readFileSync(path.join(queueRoot, 'state', 'runner-state.json'), 'utf8'));
+      assert.equal(st.flag_state, 'test', '以 flag.json 为准');
+    } finally { rmSync(td, { recursive: true, force: true }); }
+  });
 });

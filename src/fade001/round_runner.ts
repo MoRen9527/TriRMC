@@ -546,22 +546,13 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
     } // test=直进下轮迭代（不候裁决）
     // DP-014-4（M2-1 骨架 §四）：test 态无已签件→生成 1 件草稿（FADE_CHARTER_AUTOGEN=1 时）
     try { await maybeAutogenDraft(io, st, params, String(params.runDir ?? '')); } catch { /* 生成面零阻断 */ }
-    // ── DP-057b：任务书执行接线（链外独立步·COS 代裁·L431/L434 之间）——三态逐轮落目录·fail-open ──
-    try {
-      const bs = await runCharterBuild(io, st, params, String(params.runDir ?? ''));
-      appendStateJournal(String(params.runDir ?? ''), { event: 'charter_build', action: bs.action, reason: bs.reason, branch: bs.branch ?? null });
-      // DP-014-1（P2 §六.4）：test 态 built=进化一次——evolve_attempts+1+journal evolve_attempt
-      if (bs.action === 'built' && readFlag(io).flag === 'test') {
-        const _from = st.evolve_attempts ?? 0;
-        st.evolve_attempts = _from + 1;
-        appendStateJournal(String(params.runDir ?? ''), {
-          event: 'evolve_attempt', from: _from, to: st.evolve_attempts,
-          attempts: st.evolve_attempts, grade: st.prev_joint_avg ?? null,
-        });
-        writeRunnerState(io, st);
-      }
-    } catch (e) {
-      console.error(`[fade001:charter-build] step failed (fail-open·不阻下轮): ${e instanceof Error ? e.message : String(e)}`);
+    // ── DP-017 时序改造（CEO 20:39 令·v2.4.0 §二 #1）：施工移 loop 外（席位协作·COS 收口）——
+    // 本块只记「待施工」语义（悬挂标记·供外部拾取 dispatch 面），**不再机器 spawn**；
+    // runCharterBuild 保留为独立入口（供席位/COS 调用·函数本体零改）。
+    // 如实注债（候 CTO 判落点）：evolve_attempts+1 原挂「loop 内 built」面——施工移外后
+    // 计数载体=外部收口面（cos_closeout ready/候选 bind 时 +1？）·本笔暂缺·P3-v2 债登记。
+    if (readFlag(io).flag === 'test') {
+      appendStateJournal(String(params.runDir ?? ''), { event: 'build_pending_external', run_id: String(params.run_id ?? '') });
     }
     // 铸件族窗 clear-write 修形（CTO 裁·2026-11-22 A 部署）：resume 轮毕清写——防放行态下二次点火
     // 陈旧 resume_stage 静默跳段（三形态实锤：continue 轮毕不清→同段重复→FUSE）。写前清=fail-safe 形。

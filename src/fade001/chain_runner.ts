@@ -116,7 +116,12 @@ export const STAGES: StageDef[] = [
     // DP-031 ②：点火形显式传 --prev-runs-root（run-dir 父=轮仓根·防根缺静默 skip 蒸发门面）
     argv: (p) => ['--from', p.fromWeek, '--to', p.toWeek, '--start-date', p.startDate,
       '--run-dir', p.runDir, '--prev-runs-root', path.dirname(p.runDir),
-      '--queue-root', p.queueRoot ?? ''],
+      '--queue-root', p.queueRoot ?? '',
+      // DP-016（COS 13:46 必补·CTO 判）：loop 轮标记接线——chain_runner=loop 轮专用链驱动器
+      // （真实周日 cron 迁移走 weekly_plane_shift 不经本链）·恒带对齐 Python 版先例
+      // （TriCompany/runtime/cognition/chain_runner.py L55 恒带）→preflight week_math 出
+      // mode:"loop-window"/sunday_gate:"exempted(loop)"（法源=CEO 23:55 令「进化循环不限周日」）
+      '--loop-window'],
   },
   {
     name: 'qualify', script: 'qualify.py', output: 'qualify.json', redirect: true,

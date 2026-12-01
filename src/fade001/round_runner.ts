@@ -458,6 +458,9 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
     const verdict = run.aggregate.verdict;
     // ── v7 轮末钩（CTO ce26401a9·loop 层）：十段全毕 → 七席联审（两对象）→opinions→生成器→pending ──
     const _jr = await runJointReviewHook(io, st, params);
+    // ── v2.4.0 批后钩（CEO 20:39 令·形件 §一.3 交出点）：hook 返回后无条件挂载/派发——
+    // 每轮执行·不依赖 debug 态（施工移 loop 外·派工即交·runLoop 并行继续）。fail-open 零阻断。
+    try { await mountAndDispatch(io, st, params); } catch { /* 交接面零阻断 */ }
     // DP-014-1（P2·CTO 裁 §五段二）：EXIT 统一双维口径（a>95&&b>95）——均分 loop_exit 退役
     // （均分 95 可能 a=100/b=90 → prod→test 立刻拉回=抖动空转实锚）
     const _jGrade = (_jr && typeof _jr === 'object' && 'grade' in _jr) ? (_jr as { grade: JointGrade }).grade : null;

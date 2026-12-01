@@ -653,6 +653,9 @@ export async function runJointReviewHook(io: RoundRunnerIo, st: RunnerState, par
   try {
     maybeScoreDropRollback(io, st, params, grade);
     if (grade.a !== null && grade.b !== null) st.prev_joint_avg = (grade.a + grade.b) / 2;
+    // retry 消费面（CTO 18:22 施工单③）：迁移 retry 判据在 score_cli.migration_verdict
+    // （total_score<=90→retry·引擎层 verdict 不变）。**retry 动作只在 a/b 双>95 时触发**
+    // （进化优先不 retry）——今晚只落判据不落动作·触发件=P3-v2 债（本轮不实现）。
     digestCandidateIfReady(io, st, runDir, {
       gradeAbsent: grade.a === null && grade.b === null,   // 评分缺席实况（r7 journal 面）
       // bsAction 不传=退用形（施工段 bs 作用域不可达清零点·round_count-1 补偿形照 CTO 锚）

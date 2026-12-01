@@ -1042,9 +1042,10 @@ export async function tryCharterMount(io: RoundRunnerIo, st: RunnerState, params
     copyFileSync(st.pending_charter_ref, path.join(dir, path.basename(st.pending_charter_ref)));
     st.charter_approval = st.charter_approval === 'COS' ? 'APPROVED_COS' : 'APPROVED_CEO';
     writeRunnerState(io, st);
-    // R1（CTO 施工单·TMV 65b5ba089）：mount-manifest.json 落树——R5 断言先于本段（不挂=无 manifest）。
-    // Z2 对表钉死：charter_sha16==cao_approval.content_sha256_16==source.snapshot_sha256 前 16（三处同；
-    // 快照值取签批指纹列化面——原件 bytes sha 与规范指纹不等故字段填指纹值·本义候 CTO 勘）。
+    // R1（CTO 施工单·TMV 65b5ba089·21:26 勘正）：mount-manifest.json 落树——R5 断言先于本段。
+    // Z2 勘正（CTO 自领施工单原前提笔误）：charter_sha16==cao_approval 指纹前 16（两处同·同源对表锚）；
+    // snapshot_sha256=**源件原始 bytes sha256 全值 64 hex**（二进制对表锚·验证器对源件重算比对——
+    // 签后文件 bytes sha 与内容指纹不等是设计内：指纹算于两键置空+checks 插入后形态）。
     // 候选三元与 closeout 同值面=候选未产→三元空串+journal manifest_candidate_pending。
     try {
       const cdoc = JSON.parse(readFileSync(st.pending_charter_ref, 'utf8')) as Record<string, unknown>;
@@ -1067,7 +1068,7 @@ export async function tryCharterMount(io: RoundRunnerIo, st: RunnerState, params
         items_count: itemsCount,
         source: {
           staging_path: `TriMetaverse/${path.relative(tmvRoot, st.pending_charter_ref).replace(/\\/g, '/')}`,
-          snapshot_sha256: charterSha16,   // Z2：三处同（取签批指纹前 16）
+          snapshot_sha256: createHash('sha256').update(readFileSync(st.pending_charter_ref)).digest('hex'),   // Z2 勘正：源件 bytes sha 全值 64 hex
         },
       };
       if (!candBranch || !candBase) {

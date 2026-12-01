@@ -376,7 +376,10 @@ describe('DP-057b 回退引擎接线级演练', () => {
         assert.equal(mf.task_id, 'TC-20261201-001');
         assert.equal(mf.items_count, 1);
         assert.equal(mf.charter_sha16, fp.slice(0, 16));
-        assert.equal(mf.source.snapshot_sha256, fp.slice(0, 16));   // Z2 三处同
+        // Z2 勘正（CTO 21:26）：snapshot_sha256=源件 bytes sha 全值（64 hex）·≠指纹前16（设计内）
+        assert.equal(mf.source.snapshot_sha256.length, 64);
+        const { createHash } = await import('node:crypto');
+        assert.equal(mf.source.snapshot_sha256, createHash('sha256').update(readFileSync(charter)).digest('hex'));
         assert.equal(mf.charter_sha16, baseDoc.cao_approval.content_sha256_16.slice(0, 16));
         assert.ok(mf.charter_ref.startsWith('TriMetaverse/'));
         const jp = path.join(runDir, 'chain-journal.jsonl');

@@ -461,4 +461,28 @@ describe('DP-057b 回退引擎接线级演练', () => {
       assert.ok(ev.includes('return_point_already_consumed'), '命中留痕');
     } finally { rmSync(td, { recursive: true, force: true }); }
   });
+  it('案R week 探测+四点 journal（a/d 债·CTO 08:30 定形）', async () => {
+    const { resolveWeekDir, mountAndDispatch } = await import('../../src/fade001/round_runner.ts');
+    const td = mkdtempSync(path.join(tmpdir(), 'r-'));
+    try {
+      const op = path.join(td, 'op'); mkdirSync(op, { recursive: true });
+      mkdirSync(path.join(op, '2026-W49'));
+      mkdirSync(path.join(op, '2026-W48'));
+      assert.deepEqual(resolveWeekDir(op, 'W49'), { week: '2026-W49', code: 'inferred', candidates: ['2026-W49'] });
+      assert.equal(resolveWeekDir(op, '2026-W48').code, 'long');
+      assert.equal(resolveWeekDir(op, 'XX').code, 'invalid');
+      mkdirSync(path.join(op, '2025-W49'));   // 多命中→ambiguous
+      const amb = resolveWeekDir(op, 'W49');
+      assert.equal(amb.code, 'ambiguous'); assert.equal(amb.week, null);
+      // mountAndDispatch 四点 journal（env 缺→no_cognition_dir）
+      const queueRoot = path.join(td, 'q'); mkdirSync(path.join(queueRoot, 'state'), { recursive: true });
+      const runDir = path.join(td, 'run'); mkdirSync(runDir, { recursive: true });
+      const io = { queueRoot, nowIso: () => 't', chainRunner: { run: async () => ({ ok: false }) } } as never;
+      const oldCog = process.env.TRICO_COGNITION_DIR; delete process.env.TRICO_COGNITION_DIR;
+      try { await mountAndDispatch(io, { round_count: 0, resume_stage: null } as never, { run_id: 'r1', runDir, tmvRoot: td, toWeek: 'W49' } as never); } finally { if (typeof oldCog === 'string') process.env.TRICO_COGNITION_DIR = oldCog; }
+      const jp = path.join(runDir, 'chain-journal.jsonl');
+      const ev = existsSync(jp) ? readFileSync(jp, 'utf8') : '';
+      assert.ok(ev.includes('mount_skipped_no_cognition_dir'), '点1 journal');
+    } finally { rmSync(td, { recursive: true, force: true }); }
+  });
 });

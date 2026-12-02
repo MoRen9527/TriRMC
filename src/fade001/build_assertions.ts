@@ -152,3 +152,24 @@ export function preRunAsserts(input: {
   }
   return { ok: failures.length === 0, failures, warns };
 }
+
+/** S5（CTO 2026-12-02 判形·dp021 同批）：skip 归因细分五分类——与 A1-A6 归因码**统一超集源**
+ *  （本枚举=单一真源；S4 断言码∪S5 skip 码=总枚举）。「静默 skipped 比失败更贵」的解药：
+ *  每个 skip 必须带此五类之一·缺=混因红。 */
+export type SkipReason =
+  | 'guard_skip'        // 守卫/门判面（批门不过·态不对·停闸·代批不符等）
+  | 'round_exhausted'   // 轮次/上限面（FUSE·达上限显式）
+  | 'no_hint'           // 输入面（build_hint 空=无提示不猜）
+  | 'cli_absent'        // 环境面（施工代理 CLI 缺）
+  | 'io_broke';         // IO/进程面（worktree 失败·spawn 错·buffer 面）
+
+export const SKIP_REASONS: readonly SkipReason[] = ['guard_skip', 'round_exhausted', 'no_hint', 'cli_absent', 'io_broke'] as const;
+
+/** S5 校验：skipped 返回必须带合法 skip_reason（缺/非法=混因红）。 */
+export function assertSkipReason(v: unknown): { ok: boolean; detail: string } {
+  if (typeof v !== 'string' || !v) return { ok: false, detail: 'skip_reason 缺（skip 未归因=混因）' };
+  if (!(SKIP_REASONS as readonly string[]).includes(v)) {
+    return { ok: false, detail: `skip_reason=${v} 非法（须 ∈ ${SKIP_REASONS.join('|')}）` };
+  }
+  return { ok: true, detail: v };
+}

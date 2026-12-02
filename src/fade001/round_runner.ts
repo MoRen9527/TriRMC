@@ -1327,6 +1327,8 @@ export function stripModelSuffix(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 export interface BuildStepResult {
   action: 'built' | 'skipped' | 'guard-rejected' | 'failed';   // S4（dp021）：断言失败=fail 归因（禁回 skipped）
+  /** S5（CTO 判形）：skip 归因五分类（guard_skip/round_exhausted/no_hint/cli_absent/io_broke·缺=混因） */
+  skip_reason?: 'guard_skip' | 'round_exhausted' | 'no_hint' | 'cli_absent' | 'io_broke';
   reason: string;
   branch?: string;
   build_report_ref?: string;
@@ -1622,7 +1624,7 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   // ——运行目录里那份是未签件（生成形），不能作施工输入。
   const tcCand = process.env.TRICO_TC_ROOT || '';
   const tcBase = tcCand && existsSync(tcCand) ? tcCand : '';
-  if (!tcBase) return { action: 'skipped', reason: 'TRICO_TC_ROOT 未设（施工基座未知·不猜）' };
+  if (!tcBase) return { action: 'skipped', reason: 'TRICO_TC_ROOT 未设（施工基座未知·不猜）', skip_reason: 'guard_skip' };
   let charterRef = charterOverride || '';
   if (!charterRef) {
     // 修3+修4（CTO 复核）：消费仓=段一用的**本仓**（tmvRoot——束落在本仓当周目录）·先拉取；
@@ -1647,7 +1649,7 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
       }
     }
   }
-  if (!charterRef || !existsSync(charterRef)) return { action: 'skipped', reason: '暂存束无签过任务书（生成件不进施工·段一/段二通路未通）' };
+  if (!charterRef || !existsSync(charterRef)) return { action: 'skipped', reason: '暂存束无签过任务书（生成件不进施工·段一/段二通路未通）', skip_reason: 'no_hint' };
   let gatePass = false;
   try {
     gatePass = charterGateCheck(readFileSync(charterRef)).code === 'PASS';
@@ -1659,7 +1661,7 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
     if (existsSync(_sg)) {
       const _sgv = JSON.parse(readFileSync(_sg, 'utf8')) as Record<string, unknown>;
       appendStateJournal(runDir, { event: 'evolve_stopped_gate', stopped_by: _sgv.stopped_by ?? null, reason: _sgv.reason ?? null, at: _sgv.at ?? null });
-      return { action: 'skipped', reason: `进化停闸（${String(_sgv.stopped_by ?? '?')}：${String(_sgv.reason ?? '')}）` };
+      return { action: 'skipped', reason: `进化停闸（${String(_sgv.stopped_by ?? '?')}：${String(_sgv.reason ?? '')}）`, skip_reason: 'guard_skip' };
     }
   } catch { /* 停闸读取零阻断（坏卷=照常判·不静默放行另议） */ }
   // ②COS 代批三层 2 判（纯件面层 1 已过=gatePass；层 2=运行期态对照）
@@ -1672,17 +1674,17 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
     // ③判据三：test 态 ∧ batch_no===evolve_attempts（双写一真源·件上留痕 vs 运行期真源）∧ <8
     if (flag !== 'test') {
       appendStateJournal(runDir, { event: 'evolve_batch_mismatch', why: 'not_test', flag });
-      return { action: 'skipped', reason: `代批件须 test 态施工（现 flag=${flag}）` };
+      return { action: 'skipped', reason: `代批件须 test 态施工（现 flag=${flag}）`, skip_reason: 'guard_skip' };
     }
     const _bn = Number(_authz.batch_no);
     const _evA = st.evolve_attempts ?? 0;
     if (_bn !== _evA) {
       appendStateJournal(runDir, { event: 'evolve_batch_mismatch', why: 'batch_no_ne_state', batch_no: _authz.batch_no, evolve_attempts: _evA });
-      return { action: 'skipped', reason: `代批件 batch_no=${String(_authz.batch_no)} ≠ 运行期 evolve_attempts=${_evA}（防绕过·双写一真源）` };
+      return { action: 'skipped', reason: `代批件 batch_no=${String(_authz.batch_no)} ≠ 运行期 evolve_attempts=${_evA}（防绕过·双写一真源）`, skip_reason: 'guard_skip' };
     }
     if (_evA >= 8) {
       appendStateJournal(runDir, { event: 'evolve_batch_mismatch', why: 'attempts_ge_8', evolve_attempts: _evA });
-      return { action: 'skipped', reason: `进化已达 8 次上限（evolve_attempts=${_evA}·转 debug 候 CEO 手动批）` };
+      return { action: 'skipped', reason: `进化已达 8 次上限（evolve_attempts=${_evA}·转 debug 候 CEO 手动批）`, skip_reason: 'round_exhausted' };
     }
     appendStateJournal(runDir, {
       event: 'charter_delegated_approved',
@@ -1694,9 +1696,9 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
   }
   // 触发三条件（裁决附加：步结果三态逐轮落运行目录）+复核修3（采纳开关=拒绝·回退引擎后批）
   // CTO 二轮裁：循环外显式调用（outsideLoop·人或席位按派工发起）不受态判定约束——其余三条件照旧
-  if (flag !== 'test' && !outsideLoop) return { action: 'skipped', reason: `flag=${flag}（非 test 不接·debug 走挂树通道）` };
-  if (!gatePass) return { action: 'skipped', reason: `任务书未过批门（${charterRef}）` };
-  if (st.build_rollback_pending) return { action: 'skipped', reason: '上轮施工待回退（回退未消化·不叠新施工）' };
+  if (flag !== 'test' && !outsideLoop) return { action: 'skipped', reason: `flag=${flag}（非 test 不接·debug 走挂树通道）`, skip_reason: 'guard_skip' };
+  if (!gatePass) return { action: 'skipped', reason: `任务书未过批门（${charterRef}）`, skip_reason: 'guard_skip' };
+  if (st.build_rollback_pending) return { action: 'skipped', reason: '上轮施工待回退（回退未消化·不叠新施工）', skip_reason: 'guard_skip' };
   const adopt = process.env.FADE_CHARTER_BUILD_ADOPT === '1';
   // DP-058-1 补①（阻断级·CTO 勘正：回退判定之后·streak 判定之前）：仅采纳态加
   // 上轮候选未消化不叠新施工道——影子态不加（每轮建新分支无害·不触发回退）。
@@ -1704,16 +1706,16 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
     // r7 改判（02:28 取代等待形）：过渡期照清留痕零 waiting 面——评分缺席=消化面
     // grade_absent 承载·补①道只记 skipped 事件（build_candidate_waiting 取消）
     appendStateJournal(String(params.runDir ?? ''), { event: 'build_step_skipped', reason: 'candidate_undigested' });
-    return { action: 'skipped', reason: '上轮候选未消化·不叠新施工（采纳态）' };
+    return { action: 'skipped', reason: '上轮候选未消化·不叠新施工（采纳态）', skip_reason: 'guard_skip' };
   }
-  if ((st.build_fail_streak ?? 0) >= 2) return { action: 'skipped', reason: '连续两次施工致败——施工步停·转 debug 候 CEO' };
+  if ((st.build_fail_streak ?? 0) >= 2) return { action: 'skipped', reason: '连续两次施工致败——施工步停·转 debug 候 CEO', skip_reason: 'guard_skip' };
   const runId = String(params.run_id ?? `r${st.round_count ?? 0}`);
   const round = st.round_count ?? 0;
   const branch = `fade001/evolve/${runId}/r${round + 1}`;
   // 工作树：主检出 sibling 隔离 worktree（TriCompany 仓·第一期施工面=链认知代码）
   const wtPath = path.join(path.dirname(tcBase), `fade001-evolve-wt-${runId}-r${round + 1}`);
   const wtAdd = spawnSync('git', ['-C', tcBase, 'worktree', 'add', wtPath, '-b', branch], { encoding: 'utf8', timeout: 60_000 });
-  if (wtAdd.status !== 0) return { action: 'skipped', reason: `worktree 建立失败: ${(wtAdd.stderr || '').slice(-120)}` };
+  if (wtAdd.status !== 0) return { action: 'skipped', reason: `worktree 建立失败: ${(wtAdd.stderr || '').slice(-120)}`, skip_reason: 'io_broke' };
   const baseCommit = (spawnSync('git', ['-C', wtPath, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 30_000 }).stdout || '').trim();
   // 任务书条目→施工指令（无提示条目=跳过不猜〔§3〕；文档/制度类不施工退文档线）
   let items: Array<Record<string, unknown>> = [];

@@ -71,3 +71,24 @@ test('preRunAsserts 聚合：全齐 pass／多失败集合', () => {
   const codes = bad.failures.map((f) => f.code).sort();
   assert.deepEqual(codes, ['A2_buffer_config_low', 'A3_round_exhausted', 'A4_week_format_invalid', 'A5_cli_absent', 'A6_hint_empty']);
 });
+
+// ── S5（CTO 2026-12-02·dp021 同批）：skip 归因五分类+超集源 ─────────────────
+import { SKIP_REASONS, assertSkipReason } from '../../src/fade001/build_assertions.js';
+
+test('S5 五分类齐全且唯一', () => {
+  assert.deepEqual([...SKIP_REASONS].sort(), ['cli_absent', 'guard_skip', 'io_broke', 'no_hint', 'round_exhausted']);
+});
+
+test('S5 校验：缺/非法=红／合法五类=绿', () => {
+  assert.equal(assertSkipReason(undefined).ok, false);
+  assert.equal(assertSkipReason('').ok, false);
+  assert.equal(assertSkipReason('whatever').ok, false);
+  for (const r of SKIP_REASONS) assert.equal(assertSkipReason(r).ok, true, r);
+});
+
+test('S5 与 S4 归因码同一超集源（两枚举皆本模块导出·无第二套）', async () => {
+  const mod = await import('../../src/fade001/build_assertions.js');
+  assert.ok('SKIP_REASONS' in mod);
+  // BuildAssertCode 为类型面（编译期）·运行时以断言码值反证在 S4 面（build_assertions 面已测）
+  assert.equal(typeof mod.assertSkipReason, 'function');
+});

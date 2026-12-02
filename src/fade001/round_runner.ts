@@ -659,6 +659,7 @@ export { fingerprintBytes, charterGateCheck } from './charter_fingerprint.js';
 import { charterGateCheck } from './charter_fingerprint.js';
 import type { CharterGateCode } from './charter_fingerprint.js';
 import { getBuildAgent, type BuildAgentSpec } from './build_agent.js';
+import { preRunAsserts } from './build_assertions.js';
 
 /** 兼容封装：从盘件路径跑全序门（规范 v1.1·指纹=唯一内容绑定）。commit/
  *  contentSha16 两形参降信息字段**不判**（门从盘件内嵌 cao_approval 取指纹）——
@@ -1325,7 +1326,7 @@ export function stripModelSuffix(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 export interface BuildStepResult {
-  action: 'built' | 'skipped' | 'guard-rejected';
+  action: 'built' | 'skipped' | 'guard-rejected' | 'failed';   // S4（dp021）：断言失败=fail 归因（禁回 skipped）
   reason: string;
   branch?: string;
   build_report_ref?: string;
@@ -1594,6 +1595,25 @@ export function syntheticFileName(kind: string, ts: string): string {
 }
 
 export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params: RoundParams, runDir: string, charterOverride?: string, outsideLoop?: boolean, itemsRange?: string): Promise<BuildStepResult> {
+  // ── S4（CTO 2026-12-02 判形·dp021）：施工可执行性断言集起跑前五断言（A2a/A3/A4/A5/A6）——
+  // 失败=**fail 归因码+journal build_assert_fail{code}**·禁任何形态回落到 skipped（「静默 skipped
+  // 比失败更贵」）。A1/A2b/A2c 在跑中/跑后由调用面（build-report×diff 双证/信号/截断）消费断言库。
+  {
+    const _pre = preRunAsserts({
+      maxBufferBytes: Number(process.env.FADE_BUILD_MAXBUFFER ?? String(64 * 1024 * 1024)),
+      roundCount: st.round_count ?? 0,
+      maxRounds: Number(process.env.FADE_MAX_ROUNDS ?? '8'),
+      toWeek: params.toWeek,
+      cliPresent: true,   // CLI 探针在 agent 层（claude/dsh 二形·此处占位 true；agent 缺=spawn 层 A5 明报）
+      items: [],          // items 面在 charter 解析后补判（A6 在施工前二次断言）
+    });
+    if (!_pre.ok) {
+      for (const f of _pre.failures) {
+        appendStateJournal(runDir, { event: 'build_assert_fail', code: f.code, detail: f.detail });
+      }
+      return { action: 'failed', reason: `build_assert_fail: ${_pre.failures.map((f) => f.code).join(',')}` } as BuildStepResult;
+    }
+  }
   const flag = readFlag(io).flag;
   // 复核修2：消费对象=**签过的暂存件**（charterOverride 显式或按运行号到暂存束取签过件·先拉取再过门）
   // ——运行目录里那份是未签件（生成形），不能作施工输入。

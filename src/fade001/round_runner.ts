@@ -1607,6 +1607,9 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
       cliPresent: true,   // CLI 探针在 agent 层（claude/dsh 二形·此处占位 true；agent 缺=spawn 层 A5 明报）
       items: [],          // items 面在 charter 解析后补判（A6 在施工前二次断言）
     });
+    for (const w of (_pre.warns ?? [])) {
+      appendStateJournal(runDir, { event: w, run_id: String(params.run_id ?? '') });   // CTO 22:29 微笔②
+    }
     if (!_pre.ok) {
       for (const f of _pre.failures) {
         appendStateJournal(runDir, { event: 'build_assert_fail', code: f.code, detail: f.detail });

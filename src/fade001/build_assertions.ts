@@ -124,13 +124,20 @@ export function assertA6Hints(items: Array<{ build_hint?: unknown; hint?: unknow
 }
 
 /** 起跑前聚合：A2a/A3/A4/A5/A6 五断言一次判（A1/A2b/A2c 在跑中/跑后） */
+export interface PreRunResult {
+  ok: boolean;
+  failures: BuildAssertResult[];
+  /** CTO 22:29 微笔②：非阻断提示（如 A4_toWeek_absent 防生产漏传断言哑火·不静默） */
+  warns: string[];
+}
+
 export function preRunAsserts(input: {
   maxBufferBytes: number; peakBytes?: number;
   roundCount: number; maxRounds: number;
   toWeek: unknown;
   cliPresent: boolean; cliVersion?: string;
   items: Array<{ build_hint?: unknown; hint?: unknown }>;
-}): { ok: boolean; failures: BuildAssertResult[] } {
+}): PreRunResult {
   const results = [
     assertA2BufferConfig(input.maxBufferBytes, input.peakBytes),
     assertA3Round(input.roundCount, input.maxRounds),
@@ -139,5 +146,9 @@ export function preRunAsserts(input: {
     assertA6Hints(input.items),
   ];
   const failures = results.filter((r) => !r.ok);
-  return { ok: failures.length === 0, failures };
+  const warns: string[] = [];
+  if (input.toWeek === undefined || input.toWeek === null || (typeof input.toWeek === 'string' && input.toWeek.trim() === '')) {
+    warns.push('A4_toWeek_absent');   // CTO 微笔②：未传不判但提示（防生产漏传断言哑火）
+  }
+  return { ok: failures.length === 0, failures, warns };
 }

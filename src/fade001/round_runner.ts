@@ -25,7 +25,7 @@
 import { SPAWN_STAGE_TIMEOUT_MS, appendPyPath } from './chain_runner.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 export const FUSE_MAX_ROUNDS = 8;          // ①8 轮 FUSE 值面（D1 §一 L21 定谳值·边界案=F-2 7→8 钉）
@@ -1106,22 +1106,14 @@ export function resolveWeekDir(operatingRoot: string, raw: unknown): { week: str
  *  deliver 后 wake 必跟由 Python 件内保证）。debug 块保留调用（向后兼容）。
  *  fail-open：派发面异常零阻断（留痕不阻轮）。 */
 export async function mountAndDispatch(io: RoundRunnerIo, st: RunnerState, params: RoundParams): Promise<void> {
-  await tryCharterMount(io, st, params);
+  await tryCharterMount(io, st, params);   // 树面发布保留（不产派工·B 方案 COS 08:52）
   const _runId = String(params.run_id ?? '');
   const _runDirJ = String(params.runDir ?? '');
   try {
-    const cog = process.env.TRICO_COGNITION_DIR ?? '';
-    if (!cog) {
-      appendStateJournal(_runDirJ, { event: 'mount_skipped_no_cognition_dir', run_id: _runId });
-      return;
-    }
-    const tcRoot = path.dirname(path.dirname(cog));   // <TC> 根（同 runJointReviewHook 形）
-    const py = process.env.FADE_PYTHON ?? 'python3';
-    const runDirS = _runDirJ;
     const tmvRootS = String(params.tmvRoot ?? '');
-    // a/d 债（CTO 08:30 定形·短形探测不猜年）：长形原样；短形 W49→扫 operating-records 唯一
-    // -W49 后缀目录；零/多=ambiguous（不猜年）；其它=invalid。两消费面形相反（preflight 只吃
-    // 短·mount 只认长）→参数层圆不了→生成面解析归一本件。
+    // a）B 方案降形（COS 08:52 令·CTO 排期）：**移 dispatch spawn→dispatch_pending_alert**——
+    // 批后钩扫 staging 已签件·对「picked 账无记录」→journal 告警 {charters:[ids]}·不自动派。
+    // 派工=外部席位协作面（收口链）职责；本件只报警不漏报（静默=零派工不可见实锚）。
     const _opRoot = path.join(tmvRootS, 'docs', 'workflow', 'operating-records');
     const _wk = resolveWeekDir(_opRoot, params.toWeek);
     if (_wk.code === 'inferred') {
@@ -1135,27 +1127,52 @@ export async function mountAndDispatch(io: RoundRunnerIo, st: RunnerState, param
       }
       return;
     }
-    const week = _wk.week;
-    const stagingRoot = path.join(tmvRootS, 'docs', 'workflow', 'operating-records', week, 'charter-staging');
+    const stagingRoot = path.join(tmvRootS, 'docs', 'workflow', 'operating-records', _wk.week, 'charter-staging');
     if (!existsSync(stagingRoot)) {
       appendStateJournal(_runDirJ, { event: 'mount_skipped_no_staging', stagingRoot });
       return;
     }
-    const statePath = path.join(runDirS || '.', 'pickup-state.json');
-    const r = spawnSync(py, ['-m', 'runtime.cognition.charter_pickup', '--dispatch',
-      '--staging-dir', stagingRoot, '--state', statePath, '--run-dir', runDirS || stagingRoot], {
-      cwd: tcRoot, encoding: 'utf8', timeout: 60_000,
-      env: { ...process.env, PYTHONPATH: appendPyPath(process.env.PYTHONPATH, tcRoot) },
-    });
-    let stats: Record<string, unknown> = {};
-    try { stats = JSON.parse(String(r.stdout ?? '{}')) as Record<string, unknown>; } catch { stats = {}; }
-    if (Number(stats.dispatched ?? 0) > 0) {
-      appendStateJournal(runDirS, { event: 'mount_dispatch', dispatched: stats.dispatched, cards: stats.cards ?? 0 });
+    // 已签件扫描（staging 束目录 *.json·authorization.approved 或 cao_approval.approved·有 items）
+    const signed: Array<{ id: string; path: string }> = [];
+    const walk = (dir: string): void => {
+      let ents: string[] = [];
+      try { ents = readdirSync(dir); } catch { return; }
+      for (const e of ents) {
+        const fp = path.join(dir, e);
+        let st2: { isDirectory: () => boolean } | null = null;
+        try { st2 = statSync(fp); } catch { continue; }
+        if (st2.isDirectory()) { walk(fp); continue; }
+        if (!e.endsWith('.json') || e === 'closeout.json' || e === 'candidate.json') continue;
+        try {
+          const d = JSON.parse(readFileSync(fp, 'utf8')) as Record<string, unknown>;
+          const auth = (d.authorization ?? {}) as Record<string, unknown>;
+          const cao = (d.cao_approval ?? {}) as Record<string, unknown>;
+          const items = Array.isArray(d.items) ? (d.items as unknown[]) : [];
+          if (!items.length) continue;
+          if (auth.status === 'approved' || cao.approved === true) {
+            const id = String(d.task_id ?? path.basename(fp));
+            signed.push({ id, path: fp });
+          }
+        } catch { /* 单件读败零阻断 */ }
+      }
+    };
+    walk(stagingRoot);
+    // picked 账（pickup-state.json·Python 件同源）
+    const picked = new Set<string>();
+    try {
+      const stp = path.join(_runDirJ || '.', 'pickup-state.json');
+      if (existsSync(stp)) {
+        const sdoc = JSON.parse(readFileSync(stp, 'utf8')) as Record<string, unknown>;
+        for (const k of Object.keys((sdoc.picked ?? {}) as Record<string, unknown>)) picked.add(k);
+      }
+    } catch { /* 账读败=全量告警（宁漏报面零阻断） */ }
+    const pending = signed.filter((s) => !picked.has(s.id));
+    if (pending.length > 0) {
+      appendStateJournal(_runDirJ, { event: 'dispatch_pending_alert', run_id: _runId, charters: pending.map((s) => s.id) });
     } else {
-      // d 债（CTO 08:29）：派工零=有名
-      appendStateJournal(runDirS, { event: 'mount_dispatch_zero', staging_root: stagingRoot, skipped_dup: stats.skipped_dup ?? 0, skipped_order: stats.skipped_order ?? 0 });
+      appendStateJournal(_runDirJ, { event: 'dispatch_pending_zero', run_id: _runId, signed: signed.length });
     }
-  } catch { /* 派发面零阻断（fail-open·留痕由 Python 件 journal 承载） */ }
+  } catch { /* 告警面零阻断（fail-open·B 方案派工=外部面） */ }
 }
 
 /** @internal P4 挂载 choreography（CTO 裁 2026-11-21·第三形）：CEO 批准后任务书挂

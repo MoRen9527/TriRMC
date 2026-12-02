@@ -474,15 +474,18 @@ describe('DP-057b 回退引擎接线级演练', () => {
       mkdirSync(path.join(op, '2025-W49'));   // 多命中→ambiguous
       const amb = resolveWeekDir(op, 'W49');
       assert.equal(amb.code, 'ambiguous'); assert.equal(amb.week, null);
-      // mountAndDispatch 四点 journal（env 缺→no_cognition_dir）
+      // B 降形后（a 单·移 spawn）：env 面不再需要——无 cog 也产 alert 面（dispatch_pending_zero 留痕）
       const queueRoot = path.join(td, 'q'); mkdirSync(path.join(queueRoot, 'state'), { recursive: true });
       const runDir = path.join(td, 'run'); mkdirSync(runDir, { recursive: true });
       const io = { queueRoot, nowIso: () => 't', chainRunner: { run: async () => ({ ok: false }) } } as never;
       const oldCog = process.env.TRICO_COGNITION_DIR; delete process.env.TRICO_COGNITION_DIR;
+      // 造 staging 目录面（无已签件）→walk 空→pending 零→dispatch_pending_zero
+      mkdirSync(path.join(td, 'docs', 'workflow', 'operating-records', '2026-W49', 'charter-staging'), { recursive: true });
       try { await mountAndDispatch(io, { round_count: 0, resume_stage: null } as never, { run_id: 'r1', runDir, tmvRoot: td, toWeek: 'W49' } as never); } finally { if (typeof oldCog === 'string') process.env.TRICO_COGNITION_DIR = oldCog; }
       const jp = path.join(runDir, 'chain-journal.jsonl');
       const ev = existsSync(jp) ? readFileSync(jp, 'utf8') : '';
-      assert.ok(ev.includes('mount_skipped_no_cognition_dir'), '点1 journal');
+      assert.ok(ev.includes('week_inferred'), '短形探测 journal（W49→2026-W49）');
+      assert.ok(ev.includes('dispatch_pending_zero'), 'B 降形：派工零=告警留痕（无 spawn）');
     } finally { rmSync(td, { recursive: true, force: true }); }
   });
 });

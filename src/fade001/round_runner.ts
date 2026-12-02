@@ -1083,6 +1083,23 @@ export function normWeek(w: unknown): string | null {
   return null;
 }
 
+/** a/d 债（CTO 2026-12-02 08:30 定形）：week 解析短形探测（**不猜年**）——长形原样；短形 W49
+ *  扫 operating-records 下唯一 `-W49` 后缀目录；零/多命中=ambiguous；其它=invalid。 */
+export function resolveWeekDir(operatingRoot: string, raw: unknown): { week: string | null; code: 'long' | 'inferred' | 'ambiguous' | 'invalid'; candidates?: string[] } {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (/^\d{4}-W\d{2}$/.test(s)) return { week: s, code: 'long' };
+  const m = /^W\d{2}$/.exec(s);
+  if (!m) return { week: null, code: 'invalid' };
+  const cands: string[] = [];
+  try {
+    for (const d of readdirSync(operatingRoot)) {
+      if (/^\d{4}-W\d{2}$/.test(d) && d.endsWith('-' + s)) cands.push(d);
+    }
+  } catch { /* 扫败=零候选 */ }
+  if (cands.length === 1) return { week: cands[0], code: 'inferred', candidates: cands };
+  return { week: null, code: 'ambiguous', candidates: cands };
+}
+
 /** DP-017 时序改造 v2.4.0（CEO 20:39 令·形件 §二 #2）：批后挂载/派发——**不依赖 debug 态**
  *  （批后动作·runJointReviewHook 返回后无条件调用=交接点 §一.3 交出点）。
  *  = tryCharterMount（挂载原逻辑·保留）+ 拾取派发（charter_pickup --dispatch·两账幂等·
@@ -1090,17 +1107,40 @@ export function normWeek(w: unknown): string | null {
  *  fail-open：派发面异常零阻断（留痕不阻轮）。 */
 export async function mountAndDispatch(io: RoundRunnerIo, st: RunnerState, params: RoundParams): Promise<void> {
   await tryCharterMount(io, st, params);
+  const _runId = String(params.run_id ?? '');
+  const _runDirJ = String(params.runDir ?? '');
   try {
     const cog = process.env.TRICO_COGNITION_DIR ?? '';
-    if (!cog) return;
+    if (!cog) {
+      appendStateJournal(_runDirJ, { event: 'mount_skipped_no_cognition_dir', run_id: _runId });
+      return;
+    }
     const tcRoot = path.dirname(path.dirname(cog));   // <TC> 根（同 runJointReviewHook 形）
     const py = process.env.FADE_PYTHON ?? 'python3';
-    const runDirS = String(params.runDir ?? '');
-    const week = normWeek(params.toWeek);
+    const runDirS = _runDirJ;
     const tmvRootS = String(params.tmvRoot ?? '');
-    if (!tmvRootS || !week) return;
+    // a/d 债（CTO 08:30 定形·短形探测不猜年）：长形原样；短形 W49→扫 operating-records 唯一
+    // -W49 后缀目录；零/多=ambiguous（不猜年）；其它=invalid。两消费面形相反（preflight 只吃
+    // 短·mount 只认长）→参数层圆不了→生成面解析归一本件。
+    const _opRoot = path.join(tmvRootS, 'docs', 'workflow', 'operating-records');
+    const _wk = resolveWeekDir(_opRoot, params.toWeek);
+    if (_wk.code === 'inferred') {
+      appendStateJournal(_runDirJ, { event: 'week_inferred', raw: params.toWeek ?? null, resolved: _wk.week });
+    }
+    if (!tmvRootS || !_wk.week) {
+      if (_wk.code === 'ambiguous') {
+        appendStateJournal(_runDirJ, { event: 'mount_skipped_week_ambiguous', toWeek_raw: params.toWeek ?? null, candidates: _wk.candidates ?? [] });
+      } else {
+        appendStateJournal(_runDirJ, { event: 'mount_skipped_week_invalid', toWeek_raw: params.toWeek ?? null, run_id: _runId });
+      }
+      return;
+    }
+    const week = _wk.week;
     const stagingRoot = path.join(tmvRootS, 'docs', 'workflow', 'operating-records', week, 'charter-staging');
-    if (!existsSync(stagingRoot)) return;
+    if (!existsSync(stagingRoot)) {
+      appendStateJournal(_runDirJ, { event: 'mount_skipped_no_staging', stagingRoot });
+      return;
+    }
     const statePath = path.join(runDirS || '.', 'pickup-state.json');
     const r = spawnSync(py, ['-m', 'runtime.cognition.charter_pickup', '--dispatch',
       '--staging-dir', stagingRoot, '--state', statePath, '--run-dir', runDirS || stagingRoot], {
@@ -1111,6 +1151,9 @@ export async function mountAndDispatch(io: RoundRunnerIo, st: RunnerState, param
     try { stats = JSON.parse(String(r.stdout ?? '{}')) as Record<string, unknown>; } catch { stats = {}; }
     if (Number(stats.dispatched ?? 0) > 0) {
       appendStateJournal(runDirS, { event: 'mount_dispatch', dispatched: stats.dispatched, cards: stats.cards ?? 0 });
+    } else {
+      // d 债（CTO 08:29）：派工零=有名
+      appendStateJournal(runDirS, { event: 'mount_dispatch_zero', staging_root: stagingRoot, skipped_dup: stats.skipped_dup ?? 0, skipped_order: stats.skipped_order ?? 0 });
     }
   } catch { /* 派发面零阻断（fail-open·留痕由 Python 件 journal 承载） */ }
 }

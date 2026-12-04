@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import {
   SESSION_TRANSITIONS,
   resolveDshBin,
@@ -100,5 +100,31 @@ describe('状态机迁移表全谱（五判据③）', () => {
     for (const s of states) {
       assert.ok(['idle', 'sending', 'awaiting-reply', 'delivered', 'failed'].includes(s));
     }
+  });
+});
+
+// ── rc.2 前缀全形白盒（2026-12-04 联测窗 CTO 实证·必须入册）──
+// dsh rc.2 headless `--session-id` 只认「session-<uuid>」全形——裸 uuid=SESSION_NOT_FOUND。
+describe('rc.2 session-id 前缀全形（联测窗勘正）', () => {
+  it('normalizeDshSessionId：裸 uuid→session- 前缀·已前缀/会话名原样（幂等）', async () => {
+    const { normalizeDshSessionId } = await import('../src/orchestration/session-bridge.js');
+    assert.equal(normalizeDshSessionId('10a5c1da-5ee1-473c-8e1a-f1292549dc68'),
+      'session-10a5c1da-5ee1-473c-8e1a-f1292549dc68', '裸 uuid 补前缀');
+    assert.equal(normalizeDshSessionId('session-10a5c1da-5ee1-473c-8e1a-f1292549dc68'),
+      'session-10a5c1da-5ee1-473c-8e1a-f1292549dc68', '已前缀幂等');
+    assert.equal(normalizeDshSessionId('r-duty-cto'), 'r-duty-cto', '会话名形原样');
+    assert.equal(normalizeDshSessionId('sess-1'), 'sess-1', '任意 id 原样');
+  });
+
+  it('spawnSession 输出归一：boot JSON 裸 uuid⇒返回 session- 前缀形', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sb-prefix-'));
+    try {
+      const bin = join(dir, 'dsh-prefix.sh');
+      writeFileSync(bin, `#!/bin/sh\necho '{"sessionId":"10a5c1da-5ee1-473c-8e1a-f1292549dc68"}'\n`);
+      chmodSync(bin, 0o755);
+      const res = await spawnSession('emp-2', 't', { dshBin: bin, cwd: dir, spawnTimeoutMs: 5000 });
+      assert.equal(res.ok, true, String(res.error));
+      assert.equal(res.sessionId, 'session-10a5c1da-5ee1-473c-8e1a-f1292549dc68', 'spawn 出口归一（rc.2 adopt 可直用）');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

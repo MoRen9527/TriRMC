@@ -98,6 +98,15 @@ export interface SendMessageResult {
   timedOut?: boolean;
 }
 
+// dsh rc.2 实锚（2026-12-04 联测窗 CTO 实证·必须入册）：headless `--session-id` 只认
+// 带前缀全形「session-<uuid>」——裸 uuid 传参=SESSION_NOT_FOUND。故 spawn 解析与
+// send 投递两处统一 normalize：裸 uuid 补 `session-` 前缀；其余形（已前缀/会话名/
+// 任意 id）原样透传（幂等）。
+const BARE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function normalizeDshSessionId(id: string): string {
+  return BARE_UUID_RE.test(id) ? `session-${id}` : id;
+}
+
 const DEFAULT_OPTIONS: Required<Pick<SessionBridgeOptions, 'cwd' | 'agentsJsonTimeoutMs' | 'messageTimeoutMs' | 'spawnTimeoutMs'>> = {
   cwd: '/srv/fleet',
   agentsJsonTimeoutMs: 30_000,
@@ -202,6 +211,7 @@ export async function spawnSession(
       const m = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(stdout);
       sessionId = m ? m[1] : '';
     }
+    sessionId = normalizeDshSessionId(sessionId);   // rc.2 前缀全形（裸 uuid→session-<uuid>）
     if (!sessionId) {
       // dsh send 形输出（无 uuid）=会话名回填形（mock/简单 boot 兼容·尾词=会话名）
       const tail = stdout.trim().split(/\s+/).pop() ?? '';
@@ -262,6 +272,7 @@ export async function sendMessage(
   message: string,
   opts: SessionBridgeOptions = {},
 ): Promise<SendMessageResult> {
+  sessionId = normalizeDshSessionId(sessionId);   // rc.2 前缀全形（registry 裸 uuid 防御）
   const o = { ...DEFAULT_OPTIONS, ...opts };
   let bin: string, baseArgs: string[];
   try {

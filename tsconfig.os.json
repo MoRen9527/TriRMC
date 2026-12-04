@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "src/os/**/*.ts",
+    "src/config/sink-consumer.ts",
+    "src/contracts/**/*.ts"
+  ]
+}

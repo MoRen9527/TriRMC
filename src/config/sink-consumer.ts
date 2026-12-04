@@ -36,7 +36,7 @@ export interface SinkConsumerOptions {
 export interface SinkApplyState {
   held: SinkManifest | null;
   last_pull_at: string | null;
-  last_result: 'applied' | 'rejected' | 'unreachable' | 'never';
+  last_result: 'applied' | 'noop' | 'rejected' | 'unreachable' | 'never';
   last_reason?: string;
 }
 
@@ -77,7 +77,7 @@ export class SinkConsumer {
       this.state.last_result = 'unreachable';
       this.state.last_reason = 'os_unreachable';
       this.alert({ code: 'sink_pull_unreachable', held: this.state.held ?? undefined });
-      return this.state;   // 拉失败不阻塞本域（保留现值）
+      return { ...this.state };   // 返回快照（防内部引用暴露）   // 拉失败不阻塞本域（保留现值）
     }
 
     // 快照自洽面（途中篡改/半包面拒载）
@@ -85,20 +85,37 @@ export class SinkConsumer {
       this.state.last_result = 'rejected';
       this.state.last_reason = 'snapshot_inconsistent';
       this.alert({ code: 'sink_rejected', reason: 'snapshot_inconsistent', fetched: manifestOf(fetched) });
-      return this.state;
+      return { ...this.state };   // 返回快照（防内部引用暴露）
     }
 
-    // 三值对表（版本+双哈希——全匹配才 apply·fail-closed）
+    // 版本分级判定（R2 补裁 d9166030a 定稿表·verifySnapshot 保留为同版本等值工具）：
+    //   fetched > held → selfConsistent 自洽即 apply（**跳版亦 apply**——拉取总取最新体）
+    //   == 同体 → no-op 幂等（不写盘不告警）
+    //   == 异体 → 拒 + 告警（reason=verifySnapshot 细分）
+    //   fetched < held → 拒 + 告警（version_rollback·防回滚/错序）
+    //   不可达 → 保留现值不阻塞（上方已处理）
     const held = this.state.held ?? this.readHeld()?.snapshot ?? null;
     if (held) {
       const heldManifest: SinkManifest = held;
-      const check = verifySnapshot(heldManifest, manifestOf(fetched));
-      if (!check.ok) {
+      const fetchedManifest = manifestOf(fetched);
+      if (fetched.sink_version < held.sink_version) {
+        this.state.last_result = 'rejected';
+        this.state.last_reason = 'version_rollback';
+        this.alert({ code: 'sink_rejected', reason: 'version_rollback', held: heldManifest, fetched: fetchedManifest });
+        return { ...this.state };   // 返回快照（防内部引用暴露）
+      }
+      if (fetched.sink_version === held.sink_version) {
+        const check = verifySnapshot(heldManifest, fetchedManifest);   // 同版本等值工具
+        if (check.ok) {
+          this.state.last_result = 'noop';   // 同体=幂等零动作
+          return { ...this.state };   // 返回快照（防内部引用暴露）
+        }
         this.state.last_result = 'rejected';
         this.state.last_reason = check.reason;
-        this.alert({ code: 'sink_rejected', reason: check.reason, held: heldManifest, fetched: manifestOf(fetched) });
-        return this.state;   // 拒用+保留现值（零清空零重启）
+        this.alert({ code: 'sink_rejected', reason: check.reason, held: heldManifest, fetched: fetchedManifest });
+        return { ...this.state };   // 返回快照（防内部引用暴露）
       }
+      // fetched > held：升级/跳版——selfConsistent 已在前置验过→直落 apply 面
     }
 
     // apply 原子落盘（tmp+rename）
@@ -110,7 +127,7 @@ export class SinkConsumer {
     this.state.last_result = 'applied';
     this.state.last_reason = undefined;
     try { this.opts.onApplied?.(fetched); } catch { /* 接线面零阻断 */ }
-    return this.state;
+    return { ...this.state };   // 返回快照（防内部引用暴露）
   }
 
   /** boot 拉一次+周期（15min 同族）。 */

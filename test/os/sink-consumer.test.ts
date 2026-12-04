@@ -39,24 +39,82 @@ describe('daemon 侧下沉消费（SinkConsumer·Q3 裁形）', () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
-  test('版本不齐⇒拒用+告警+现值保留（fail-closed 零清空）', async () => {
+  test('R2 ①升级 applied：held v1→拉 v2（版本递增）⇒apply+盘更新+回调', async () => {
     const dir = mkDir();
     try {
       const v1 = buildSnapshot({ mode: 'a' }, 1);
+      const applied: number[] = [];
       const c = new SinkConsumer(opts(dir, v1));
       await c.pullOnce();
-      const alerts: Array<{ code: string; reason?: string }> = [];
-      // 现值=v1{mode:'a'}（首拉已落盘）；再拉同版本异体 v1{mode:'b'}=sha 拒载面
-      const sameVerDifferent = buildSnapshot({ mode: 'b' }, 1);
-      const c2 = new SinkConsumer(opts(dir, sameVerDifferent, { onAlert: (a: { code: string; reason?: string }) => alerts.push(a) }));
-      const st2 = await c2.pullOnce();   // 新实例但同 storePath——readHeld 读入现值 a 面
-      assert.equal(st2.last_result, 'rejected', '同版本异体=拒载（readHeld 现值面参与对表）');
-      assert.equal(st2.last_reason, 'snapshot_sha_mismatch');
-      assert.equal(alerts.at(-1)?.code, 'sink_rejected');
-      assert.equal(alerts.at(-1)?.reason, 'snapshot_sha_mismatch');
-      // 现值保留（磁盘仍是 a 面不被 b 覆盖）
+      const v2 = buildSnapshot({ mode: 'b' }, 2);
+      const c2 = new SinkConsumer(opts(dir, v2, { onApplied: (s: { sink_version: number }) => applied.push(s.sink_version) }));
+      const st = await c2.pullOnce();
+      assert.equal(st.last_result, 'applied', '版本递增=升级 apply');
+      assert.equal(st.held?.sink_version, 2);
       const disk = JSON.parse(readFileSync(path.join(dir, 'sink-config.json'), 'utf-8')) as { config: Record<string, unknown> };
-      assert.deepEqual(disk.config, { mode: 'a' }, '拒载=现值保留零清空');
+      assert.deepEqual(disk.config, { mode: 'b' }, '盘面升级');
+      assert.deepEqual(applied, [2]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('R2 ②同体 no-op：held v1→拉同 v1⇒noop 幂等·零告警', async () => {
+    const dir = mkDir();
+    try {
+      const v1 = buildSnapshot({ mode: 'a' }, 1);
+      const alerts: string[] = [];
+      const c = new SinkConsumer(opts(dir, v1, { onAlert: (a: { code: string }) => alerts.push(a.code) }));
+      await c.pullOnce();
+      const c2 = new SinkConsumer(opts(dir, v1, { onAlert: (a: { code: string }) => alerts.push(a.code) }));
+      const st = await c2.pullOnce();
+      assert.equal(st.last_result, 'noop', '同体=幂等零动作');
+      assert.deepEqual(alerts, [], '零告警');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('R2 ③同体异体拒：held v1{a}→拉 v1{b}⇒rejected 细分 reason+现值保留', async () => {
+    const dir = mkDir();
+    try {
+      const v1a = buildSnapshot({ mode: 'a' }, 1);
+      await new SinkConsumer(opts(dir, v1a)).pullOnce();
+      const alerts: Array<{ code: string; reason?: string }> = [];
+      const v1b = buildSnapshot({ mode: 'b' }, 1);
+      const c = new SinkConsumer(opts(dir, v1b, { onAlert: (a: { code: string; reason?: string }) => alerts.push(a) }));
+      const st = await c.pullOnce();
+      assert.equal(st.last_result, 'rejected', '同版本异体=拒');
+      assert.equal(st.last_reason, 'snapshot_sha_mismatch');
+      assert.equal(alerts.at(-1)?.code, 'sink_rejected');
+      const disk = JSON.parse(readFileSync(path.join(dir, 'sink-config.json'), 'utf-8')) as { config: Record<string, unknown> };
+      assert.deepEqual(disk.config, { mode: 'a' }, '现值保留零清空');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('R2 ④倒退拒：held v2→拉 v1⇒rejected version_rollback+现值保留', async () => {
+    const dir = mkDir();
+    try {
+      const v2 = buildSnapshot({ mode: 'b' }, 2);
+      await new SinkConsumer(opts(dir, v2)).pullOnce();
+      const alerts: Array<{ code: string; reason?: string }> = [];
+      const v1 = buildSnapshot({ mode: 'a' }, 1);
+      const c = new SinkConsumer(opts(dir, v1, { onAlert: (a: { code: string; reason?: string }) => alerts.push(a) }));
+      const st = await c.pullOnce();
+      assert.equal(st.last_result, 'rejected');
+      assert.equal(st.last_reason, 'version_rollback');
+      assert.equal(alerts.at(-1)?.reason, 'version_rollback');
+      const disk = JSON.parse(readFileSync(path.join(dir, 'sink-config.json'), 'utf-8')) as { config: Record<string, unknown> };
+      assert.deepEqual(disk.config, { mode: 'b' }, '倒退拒=现值保留（防回滚）');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('R2 ⑤跳版 applied：held v1→拉 v3⇒apply（拉取总取最新体）', async () => {
+    const dir = mkDir();
+    try {
+      const v1 = buildSnapshot({ mode: 'a' }, 1);
+      await new SinkConsumer(opts(dir, v1)).pullOnce();
+      const v3 = buildSnapshot({ mode: 'c' }, 3);
+      const c = new SinkConsumer(opts(dir, v3));
+      const st = await c.pullOnce();
+      assert.equal(st.last_result, 'applied', '跳版 v1→v3 亦 apply');
+      assert.equal(st.held?.sink_version, 3);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 

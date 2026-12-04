@@ -20,18 +20,28 @@ const TASK_TIMEOUT_MS = 300_000; // 300s·照原 executor 面
  * @param daemonBaseUrl daemon 面（缺省 http://127.0.0.1:8710——矩阵 RMC 位）
  * @param taskResultCallback 可选：执行毕回调（成功/失败·OS 侧任务账同步用）
  */
+export interface DaemonExecutorOptions {
+  /** 内部面 token（T4 插件同形：daemon TRIRMC_INTERNAL_TOKEN 设门时须携带·D-46 零回显）。 */
+  internalToken?: string;
+  /** env 域注入缝（测试面·缺省 process.env）。 */
+  env?: Record<string, string | undefined>;
+}
+
 export class DaemonDispatchExecutor implements DispatchExecutor {
   private daemonBaseUrl: string;
   private taskResultCallback?: (
     taskId: string, status: 'success' | 'failed', output?: string, error?: string,
   ) => void;
+  private opts: DaemonExecutorOptions;
 
   constructor(
     daemonBaseUrl = 'http://127.0.0.1:8710',
     taskResultCallback?: DaemonDispatchExecutor['taskResultCallback'],
+    opts: DaemonExecutorOptions = {},
   ) {
     this.daemonBaseUrl = daemonBaseUrl.replace(/\/$/, '');
     this.taskResultCallback = taskResultCallback;
+    this.opts = opts;
   }
 
   async execute(
@@ -41,10 +51,14 @@ export class DaemonDispatchExecutor implements DispatchExecutor {
     // daemon 桥面寻址（app.ts：sessionId/agentId/name 三键匹配——name=员工名形接受）
     const url = `${this.daemonBaseUrl}/internal/v1/agents/${encodeURIComponent(ctx.employeeId)}/message`;
     const signal = AbortSignal.timeout(TASK_TIMEOUT_MS);
+    const envDomain = this.opts.env ?? (process.env as Record<string, string | undefined>);
+    const internalToken = (this.opts.internalToken ?? envDomain.TRIRMC_INTERNAL_TOKEN ?? '').trim();
     try {
       const res = await fetch(url, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: internalToken
+          ? { 'content-type': 'application/json', 'x-internal-token': internalToken }
+          : { 'content-type': 'application/json' },
         body: JSON.stringify({ message: task.description }),
         signal,
       });

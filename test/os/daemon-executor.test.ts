@@ -77,3 +77,39 @@ describe('DaemonDispatchExecutor（OS→daemon 派发·Q5 裁形）', () => {
     assert.equal(out.ok, true);
   });
 });
+
+// ── token 面补测（基线实例联测窗 2026-12-04·T4 插件同形·daemon 门设时须携带）──
+test('T4/DEM-028: token 面——opts.internalToken 设=POST 头带 x-internal-token', async () => {
+  const ex = new DaemonDispatchExecutor('http://127.0.0.1:8710', undefined, { internalToken: 'tok-os-1' });
+  const out = await withFetch(async (_url, init) => {
+    const h = init.headers as Record<string, string>;
+    assert.equal(h['x-internal-token'], 'tok-os-1');
+    return new Response(JSON.stringify({ ok: true, reply: 'r' }), { status: 200 });
+  }, () => ex.execute(task, ctx));
+  assert.equal(out.ok, true);
+});
+
+test('T4/DEM-028: token 面——env 域注入形+零值省略', async () => {
+  const ex = new DaemonDispatchExecutor(undefined, undefined, { env: { TRIRMC_INTERNAL_TOKEN: 'tok-env-2' } });
+  await withFetch(async (_url, init) => {
+    const h = init.headers as Record<string, string>;
+    assert.equal(h['x-internal-token'], 'tok-env-2', 'env 域 token 携带');
+    return new Response(JSON.stringify({ ok: true, reply: 'r' }), { status: 200 });
+  }, () => ex.execute(task, ctx));
+  const ex2 = new DaemonDispatchExecutor(undefined, undefined, { env: {} });
+  await withFetch(async (_url, init) => {
+    const h = init.headers as Record<string, string>;
+    assert.ok(!('x-internal-token' in h), '零值省略（既有开放形零变）');
+    return new Response(JSON.stringify({ ok: true, reply: 'r' }), { status: 200 });
+  }, () => ex2.execute(task, ctx));
+});
+
+test('T4/DEM-028: 401 面——门拒=错误载 status 零 token 回显（D-46）', async () => {
+  const ex = new DaemonDispatchExecutor(undefined, undefined, { internalToken: 'tok-x' });
+  const out = await withFetch(async () =>
+    new Response(JSON.stringify({ error: 'unauthorized: missing or invalid X-Internal-Token' }), { status: 401 }),
+    () => ex.execute(task, ctx));
+  assert.equal(out.ok, false);
+  assert.match(String(out.error), /daemon dispatch returned 401/);
+  assert.ok(!String(out.error).includes('tok-x'), 'token 值零回显（D-46）');
+});

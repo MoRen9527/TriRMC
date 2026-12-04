@@ -46,7 +46,7 @@ export function readEnv(): TriMCEnv {
   // （env 钉定优先防误推解除钉定；settings.json 表单值补 env 未钉位；
   // 本文件项重启/进程重启后生效——R-HY 升版流水线 restart 即效步）。
   return {
-    port: Number(settingOrEnv('TRIRMC_PORT') ?? 8712),
+    port: Number(settingOrEnv('TRIRMC_PORT') ?? 8710),
     tristacissBaseUrl: settingOrEnv('TRISTACISS_BASE_URL') ?? 'http://127.0.0.1:8008',
     openclawGatewayUrl: settingOrEnv('OPENCLOW_GATEWAY_URL') ?? 'ws://127.0.0.1:8822',
     vscodiumGlueBaseUrl: settingOrEnv('VSCODIUM_GLUE_BASE_URL') ?? 'http://127.0.0.1:8730',

@@ -16,6 +16,7 @@
 // 任务派发面（OS→daemon）走 DaemonDispatchExecutor（trilc-executor.ts）——OS 作为
 // 调用方出去，不入本 server 端点。
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { pathToFileURL } from 'node:url';
 import { buildSnapshot, type ConfigSnapshot, type SinkManifest } from './config-snapshot.js';
 
 export const OS_DEFAULT_PORT = 8714;
@@ -140,7 +141,16 @@ function manifestOf(s: ConfigSnapshot): SinkManifest {
   return { sink_version: s.sink_version, snapshot_sha256: s.snapshot_sha256, config_hash: s.config_hash };
 }
 
-if (process.argv[1] && process.argv[1].endsWith('os/server.ts')) {
+// main-guard（dist/dev 双态）：argv[1] 与 import.meta.url 同文件即主入口——
+// 实弹窗坑勘正（2026-12-04）：原 endsWith('os/server.ts') 只匹配 dev/tsx 形，
+// dist/src/os/server.js 直跑静默零监听（实测 ECONNREFUSED 实锚）。
+const IS_MAIN = (() => {
+  try {
+    return process.argv[1] !== undefined
+      && pathToFileURL(process.argv[1]).href === import.meta.url;
+  } catch { return false; }
+})();
+if (IS_MAIN) {
   const osPort = Number(process.env.TRIRMC_OS_PORT ?? OS_DEFAULT_PORT);
   const srv = createOsServer({
     port: osPort,

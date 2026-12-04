@@ -17,10 +17,18 @@
 // 调用方出去，不入本 server 端点。
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { pathToFileURL } from 'node:url';
+import path from 'node:path';
 import { buildSnapshot, type ConfigSnapshot, type SinkManifest } from './config-snapshot.js';
 import { AuditJournal } from './audit-journal.js';
 
 export const OS_DEFAULT_PORT = 8714;
+
+/** 审计 journal 生产路径解析（CTO 补笔令 2026-12-04）：env 可覆·缺省落 cwd data/os/audit.jsonl。 */
+export function resolveOsAuditPath(env: Record<string, string | undefined> = process.env): string {
+  const fromEnv = typeof env.TRIRMC_OS_AUDIT_PATH === 'string' ? env.TRIRMC_OS_AUDIT_PATH.trim() : '';
+  if (fromEnv) return fromEnv;
+  return path.resolve('data', 'os', 'audit.jsonl');
+}
 
 export interface OsServerOptions {
   host?: string;
@@ -171,6 +179,8 @@ if (IS_MAIN) {
   const srv = createOsServer({
     port: osPort,
     adminToken: process.env.TRIRMC_OS_ADMIN_TOKEN || undefined,
+    // 验收④生产形（CTO 补笔令）：start:os 起法 /v1/audit 可读——auditPath 注入
+    auditPath: resolveOsAuditPath(),
   });
   srv.listen().then(() => {
     console.log(`[trirmc-os] listening on http://127.0.0.1:${osPort}（影子运行·daemon 8710 零触）`);

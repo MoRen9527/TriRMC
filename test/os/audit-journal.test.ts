@@ -97,3 +97,12 @@ describe('dispatch onAudit 钩子（对账锚面）', () => {
     assert.equal(events[1].error_code, 'target_not_found');
   });
 });
+
+// ── CTO 补笔令（2026-12-04）：main auditPath 生产形（start:os 起法 /v1/audit 可读）──
+test('resolveOsAuditPath：env 可覆/缺省落 data/os/audit.jsonl', async () => {
+  const { resolveOsAuditPath } = await import('../../src/os/server.js');
+  assert.equal(resolveOsAuditPath({ TRIRMC_OS_AUDIT_PATH: '/tmp/x/audit.jsonl' }), '/tmp/x/audit.jsonl', 'env 可覆');
+  const dflt = resolveOsAuditPath({});
+  assert.ok(dflt.endsWith(path.join('data', 'os', 'audit.jsonl')), `缺省=data/os/audit.jsonl（got ${dflt}）`);
+  assert.ok(path.isAbsolute(dflt), '缺省绝对路径形');
+});

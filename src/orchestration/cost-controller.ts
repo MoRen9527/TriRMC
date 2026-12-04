@@ -1,3 +1,6 @@
+// ── DEPRECATED（DEM-028·2026-12-04·CTO 第一段裁批）：daemon 侧已零消费——本件职能由
+//    OS 侧 src/os/cost-controller.ts 接管。保留=①parity 对照锚参照物（test/os/parity.test.ts
+//    分叉哨兵）②回滚锚。物理删=候 DEM-028 验收销账后独立窗（CTO 裁·第二段）。
 // ── Cost Controller ──
 // 3-layer budget: company-daily, employee-daily, per-task
 // Source: TriMC/docs/engineering/employee-orchestration-design.md §3.4

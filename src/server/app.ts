@@ -2,6 +2,7 @@
 import * as path from 'node:path';
 import { resolveStorePath } from '@tricompany/agent-core';
 import type { TriMCEnv } from '../config/env.js';
+import { createOsSinkWiring } from './os-sink-wiring.js';
 import {
   createCronService,
   createCronRouteHandler,
@@ -48,6 +49,8 @@ import {
 import { resolveDefaultModelDetailed } from '../config-sync/default-model.js';
 
 export function createTriMCApp(env: TriMCEnv) {
+  // DEM-028 窗序①：daemon 侧 OS 下沉挂接线（缺省 off·失败不阻塞 boot·CTO 护栏形）
+  const osSink = createOsSinkWiring(env);
   const taskController = new TaskController();
   const mirrorStore = new MirrorStore();
   // LG-058 P1：let——卡面 cache 更新回调需重建客户端（trimodel createModelClient
@@ -887,11 +890,14 @@ export function createTriMCApp(env: TriMCEnv) {
         mirrorStore.scanStaleNodes();
       }, 10_000);
       heartbeatScanTimer.unref?.();
+      // DEM-028：下沉消费 boot 拉+周期（SinkConsumer 内部零 throw·不阻塞本序）
+      osSink?.start();
     },
     get port(): number {
       return env.port;
     },
     async stop(): Promise<void> {
+      osSink?.stop();
       stopKeyCache();
       cronAlarm?.stop();
       cronService?.stop();

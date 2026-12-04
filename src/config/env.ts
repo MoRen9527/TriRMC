@@ -38,6 +38,10 @@ export type TriMCEnv = {
   /** HTTP 辅形（TRIRMC_ALARM_HTTP_URL + TRIRMC_ALARM_HTTP_TOKEN·Bearer） */
   alarmHttpUrl?: string;
   alarmHttpToken?: string;
+  /** DEM-028 下沉消费：OS 面 base（TRIRMC_OS_URL·缺省 http://127.0.0.1:8714） */
+  osBaseUrl?: string;
+  /** DEM-028 下沉消费主开关（TRIRMC_OS_SINK_ENABLED==='1' 显式开——影子纪律缺省 off） */
+  osSinkEnabled: boolean;
 };
 
 export function readEnv(): TriMCEnv {
@@ -69,5 +73,7 @@ export function readEnv(): TriMCEnv {
     alarmSmtpTo: settingOrEnv('TRIRMC_ALARM_SMTP_TO') || undefined,
     alarmHttpUrl: settingOrEnv('TRIRMC_ALARM_HTTP_URL') || undefined,
     alarmHttpToken: settingOrEnv('TRIRMC_ALARM_HTTP_TOKEN') || undefined,
+    osBaseUrl: settingOrEnv('TRIRMC_OS_URL') || undefined,
+    osSinkEnabled: settingOrEnv('TRIRMC_OS_SINK_ENABLED') === '1',
   };
 }

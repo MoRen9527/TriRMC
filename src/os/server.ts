@@ -18,6 +18,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { buildSnapshot, type ConfigSnapshot, type SinkManifest } from './config-snapshot.js';
+import { AuditJournal } from './audit-journal.js';
 
 export const OS_DEFAULT_PORT = 8714;
 
@@ -28,6 +29,8 @@ export interface OsServerOptions {
   initialConfig?: Record<string, unknown>;
   /** admin 门 token（publish 面·缺省=开放形零变——生产候配）。 */
   adminToken?: string;
+  /** 审计 journal 落盘路径（验收④·缺省=零落盘）。 */
+  auditPath?: string;
 }
 
 interface ExecutorRegistration {
@@ -41,6 +44,7 @@ export function createOsServer(opts: OsServerOptions = {}) {
   const port = opts.port ?? OS_DEFAULT_PORT;
   const startedAt = Date.now();
   const executors = new Map<string, ExecutorRegistration>();
+  const audit = opts.auditPath ? new AuditJournal(opts.auditPath) : null;
   let sinkVersion = 1;
   let snapshot: ConfigSnapshot = buildSnapshot(opts.initialConfig ?? {}, sinkVersion);
 
@@ -84,6 +88,7 @@ export function createOsServer(opts: OsServerOptions = {}) {
             ? body.capabilities.filter((c): c is string => typeof c === 'string')
             : [];
           executors.set(id, { executor_id: id, capabilities, registered_at: new Date().toISOString() });
+          audit?.record({ event: 'executor_registered', executor_id: id, capabilities });
           json(res, 200, { ok: true, executor_id: id, consumers: executors.size });
           return;
         }
@@ -111,7 +116,18 @@ export function createOsServer(opts: OsServerOptions = {}) {
           }
           sinkVersion += 1;
           snapshot = buildSnapshot(body.config as Record<string, unknown>, sinkVersion);
+          audit?.record({ event: 'config_published', sink_version: snapshot.sink_version,
+            snapshot_sha256: snapshot.snapshot_sha256, config_hash: snapshot.config_hash });
           json(res, 200, { ok: true, sink_version: snapshot.sink_version, manifest: manifestOf(snapshot) });
+          return;
+        }
+
+        // ③验收④ 审计读面（机器可读 JSON·非日志文本）
+        if (url.startsWith('/v1/audit') && req.method === 'GET') {
+          if (!audit) { json(res, 404, { ok: false, error: 'audit_not_enabled' }); return; }
+          const q = new URL(url, 'http://x').searchParams;
+          const limit = Math.min(Math.max(parseInt(q.get('limit') ?? '100', 10) || 100, 1), 1000);
+          json(res, 200, { ok: true, entries: audit.read(limit) });
           return;
         }
 
@@ -133,7 +149,7 @@ export function createOsServer(opts: OsServerOptions = {}) {
     listen: () => new Promise<void>((resolve) => server.listen(port, host, resolve)),
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
     /** 测试/审计面读数。 */
-    state: () => ({ port, sink_version: snapshot.sink_version, snapshot, executors: [...executors.keys()] }),
+    state: () => ({ port, sink_version: snapshot.sink_version, snapshot, executors: [...executors.keys()], audit: audit?.read(1000) ?? [] }),
   };
 }
 

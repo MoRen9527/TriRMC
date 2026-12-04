@@ -25,6 +25,9 @@ export interface DaemonExecutorOptions {
   internalToken?: string;
   /** env 域注入缝（测试面·缺省 process.env）。 */
   env?: Record<string, string | undefined>;
+  /** 审计钩子（验收④ dispatch 事件·task_id+daemon_task_id（对账锚双域 id）+结果态·
+   *  零任务正文——D-46）。 */
+  onAudit?: (entry: { task_id: string; employee_id: string; ok: boolean; elapsed_ms: number; error_code?: string; daemon_task_id?: string }) => void;
 }
 
 export class DaemonDispatchExecutor implements DispatchExecutor {
@@ -51,6 +54,15 @@ export class DaemonDispatchExecutor implements DispatchExecutor {
     // daemon 桥面寻址（app.ts：sessionId/agentId/name 三键匹配——name=员工名形接受）
     const url = `${this.daemonBaseUrl}/internal/v1/agents/${encodeURIComponent(ctx.employeeId)}/message`;
     const signal = AbortSignal.timeout(TASK_TIMEOUT_MS);
+    const t0 = Date.now();
+    const emitAudit = (ok: boolean, errorCode?: string, daemonTaskId?: string): void => {
+      try {
+        this.opts.onAudit?.({ task_id: ctx.taskId, employee_id: ctx.employeeId,
+          ok, elapsed_ms: Date.now() - t0,
+          ...(errorCode ? { error_code: errorCode } : {}),
+          ...(daemonTaskId ? { daemon_task_id: daemonTaskId } : {}) });
+      } catch { /* 审计面零阻断 */ }
+    };
     const envDomain = this.opts.env ?? (process.env as Record<string, string | undefined>);
     const internalToken = (this.opts.internalToken ?? envDomain.TRIRMC_INTERNAL_TOKEN ?? '').trim();
     try {
@@ -68,6 +80,11 @@ export class DaemonDispatchExecutor implements DispatchExecutor {
       if (res.ok && doc?.ok) {
         const output = String(doc.reply ?? '');
         this.notifyResult(ctx.taskId, 'success', output);
+        // 对账锚（验收④③）：daemon 回执 task 对象 id 随审计——双域 id 同事件链
+        const dTask = (doc as { task?: { taskId?: unknown; id?: unknown } }).task;
+        const daemonTaskId = dTask && (typeof dTask.taskId === 'string' ? dTask.taskId
+          : typeof dTask.id === 'string' ? dTask.id : undefined) || undefined;
+        emitAudit(true, undefined, daemonTaskId);
         return { ok: true, output };
       }
       const err = res.status === 404
@@ -76,10 +93,12 @@ export class DaemonDispatchExecutor implements DispatchExecutor {
           ? `daemon: bridge_failed${doc?.timedOut ? '（timedOut）' : ''}`
           : `daemon dispatch returned ${res.status}`;
       this.notifyResult(ctx.taskId, 'failed', undefined, err);
+      emitAudit(false, res.status === 404 ? 'target_not_found' : res.status === 502 ? 'bridge_failed' : `status_${res.status}`);
       return { ok: false, error: err };
     } catch (e) {
       const err = e instanceof Error ? `daemon unreachable: ${e.message.slice(0, 120)}` : String(e);
       this.notifyResult(ctx.taskId, 'failed', undefined, err);
+      emitAudit(false, 'unreachable');
       return { ok: false, error: err };
     }
   }

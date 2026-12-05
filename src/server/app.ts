@@ -64,6 +64,15 @@ export function createTriMCApp(env: TriMCEnv) {
   } catch (err) {
     console.error(`[trirmc:mc] mc-store open failed (${env.mcDbPath}): ${(err as Error).message}`);
   }
+  // tj-1（v1 反查面·定形 f1cae10ab §三）：开关 TCOS_TASK_JOURNAL/TRIRMC_OS_TASK_JOURNAL——
+  // **写点实时读**（白盒/单进程态=热生效无需重启·STE 三态测简单化·CTO 判收注留痕）。
+  // 部署态注（CTO 15:25 裁·STE 勘正）：生产 daemon 经 systemd/启动器继承 env 快照——
+  // 改开关**仍须重启窗**（环境快照面非本函数读点面·防后人误省重启窗）。
+  const taskJournalEnabled = (): boolean => {
+    const v = (process.env.TCOS_TASK_JOURNAL ?? process.env.TRIRMC_OS_TASK_JOURNAL ?? 'on').toLowerCase();
+    return v !== 'off' && v !== '0' && v !== 'false';
+  };
+
   let server: Server | null = null;
 
   // 心跳超时扫描定时器（heartbeat-dualrun-contract v1.0 §3.3）：
@@ -478,6 +487,22 @@ export function createTriMCApp(env: TriMCEnv) {
           // LG-032 案 a 件②：回传台账落 sqlite（回调面切换后 TriRMC 侧对账源）。
           try {
             mcStore?.recordTaskResult(body);
+            // tj-1：task_journal 旁挂写（开关 on·六必缺=warn 不落·零阻断）
+            if (mcStore && taskJournalEnabled()) {
+              const okJ = mcStore.recordTaskJournal({
+                taskId: body.taskId,
+                daemonTaskId: (body as Record<string, unknown>).daemonTaskId as string | undefined,
+                project: (body as Record<string, unknown>).project as string | undefined,
+                prdBranch: (body as Record<string, unknown>).prdBranch as string | undefined,
+                stage: (body as Record<string, unknown>).stage as number | undefined,
+                dispatchedAt: (body as Record<string, unknown>).dispatchedAt as string | undefined,
+                targetExecutor: (body as Record<string, unknown>).targetExecutor as string | undefined,
+                status: body.status === 'success' ? 'done' : (body.status ?? 'dispatched'),
+                output: body.result, error: body.error,
+                osRunId: (body as Record<string, unknown>).osRunId as string | undefined,
+              });
+              if (!okJ) console.warn('[trimc:tj] task_journal 六必缺（拒写·零阻断）');
+            }
           } catch (err) {
             console.error(`[trirmc:mc] task-result ledger write failed: ${(err as Error).message}`);
           }
@@ -491,6 +516,28 @@ export function createTriMCApp(env: TriMCEnv) {
           res.writeHead(202, { 'content-type': 'application/json' });
           res.end(JSON.stringify(taskController.acceptPlaceholder()));
           return;
+
+        // tj-1（v1 反查面·定形 §四）：GET /internal/v1/tasks/:id（X-Internal-Token 经鉴权块）
+        {
+          const _tjMatch = /^\/internal\/v1\/tasks\/([^/?]+)$/.exec(req.url ?? '');
+          if (_tjMatch && req.method === 'GET') {
+            if (!taskJournalEnabled() || !mcStore) {
+              res.writeHead(404, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ status: 'fail', code: 'journal_disabled' }));
+              return;
+            }
+            let _task: Record<string, unknown> | null = null;
+            try { _task = mcStore.getTaskJournal(decodeURIComponent(_tjMatch[1])); } catch { _task = null; }
+            if (!_task) {
+              res.writeHead(404, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ status: 'fail', code: 'task_not_found' }));
+              return;
+            }
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ status: 'ok', task: _task }));
+            return;
+          }
+        }
         }
 
         if (req.url === '/internal/v1/chat' && req.method === 'POST') {

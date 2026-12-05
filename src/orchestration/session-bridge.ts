@@ -1,6 +1,7 @@
 // ── Session Bridge (T2·dsh CLI 形改指·BOD 裁119②·FSD 主刀) ──
 // TriRMC 编排层 ↔ dsh 会话桥（三 API 改指形·候 CTO 完工门禁二审）：
-//   spawn  → dsh --profile headless -n <employeeId> "<task>"   → 会话 boot（headless profile·受限工具集）
+//   spawn  → dsh --profile headless "<task>"                   → 会话 boot（headless profile·受限工具集）
+//            （dsh rc.2 无命名 CLI 通道·employeeId 走 session-id→employeeId 映射面·da-4）
 //   list   → ~/.dsh/sessions 工作区会话族扫描                   → 注册表（agentId↔sessionId↔employeeId）
 //   send   → dsh --profile headless --session-id <uuid> "<msg>" → 回复文本
 //
@@ -161,7 +162,7 @@ function whichDsh(): string | null {
 }
 
 /** 构造降权前缀：runuser -u <user> -- cmd args...；无 runAsUser 时直接执行 */
-function buildArgs(
+export function buildArgs(
   dshBin: string,
   cmdArgs: string[],
   opts: SessionBridgeOptions & typeof DEFAULT_OPTIONS,
@@ -188,7 +189,7 @@ export async function spawnSession(
   let bin: string, baseArgs: string[];
   try {
     const res = resolveDshBin(o);
-    ({ bin, args: baseArgs } = buildArgs(res.bin, ['--profile', 'headless', employeeId, task], o));
+    ({ bin, args: baseArgs } = buildArgs(res.bin, ['--profile', 'headless', task], o));   // da-4: employeeId 移出（dsh rc.2 无命名 CLI·防 task 污染）
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }

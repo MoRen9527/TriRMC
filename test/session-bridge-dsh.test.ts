@@ -128,3 +128,15 @@ describe('rc.2 session-id 前缀全形（联测窗勘正）', () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+describe('da-4 spawn argv 形（dsh rc.2 无命名 CLI·employeeId 移出）', () => {
+  it('buildArgs 纯函数：无 employeeId·task 单段·--profile headless', async () => {
+    const { buildArgs } = await import('../src/orchestration/session-bridge.js');
+    const r = buildArgs('dsh', ['--profile', 'headless', 'do the thing now'], {} as never);
+    const argv = r.args.join(' ');
+    assert.ok(!argv.includes('emp-xyz'), 'argv 不应含 employeeId：' + argv);
+    assert.ok(argv.includes('--profile headless'), argv);
+    assert.ok(r.args.includes('do the thing now'), 'task 原样单段');
+    assert.equal(r.args.filter((a) => a === 'do the thing now').length, 1, 'task 不重复');
+  });
+});

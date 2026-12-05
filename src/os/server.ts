@@ -25,7 +25,9 @@ export const OS_DEFAULT_PORT = 8714;
 
 /** 审计 journal 生产路径解析（CTO 补笔令 2026-12-04）：env 可覆·缺省落 cwd data/os/audit.jsonl。 */
 export function resolveOsAuditPath(env: Record<string, string | undefined> = process.env): string {
-  const fromEnv = typeof env.TRIRMC_OS_AUDIT_PATH === 'string' ? env.TRIRMC_OS_AUDIT_PATH.trim() : '';
+  // env 前缀双读（CTO 裁 2026-12-05·TCOS 优先·旧名 TRIRMC_OS_* 兜底=部署面零改）
+  const rawAudit = env.TCOS_AUDIT_PATH ?? env.TRIRMC_OS_AUDIT_PATH;
+  const fromEnv = typeof rawAudit === 'string' ? rawAudit.trim() : '';
   if (fromEnv) return fromEnv;
   return path.resolve('data', 'os', 'audit.jsonl');
 }
@@ -175,10 +177,10 @@ const IS_MAIN = (() => {
   } catch { return false; }
 })();
 if (IS_MAIN) {
-  const osPort = Number(process.env.TRIRMC_OS_PORT ?? OS_DEFAULT_PORT);
+  const osPort = Number(process.env.TCOS_PORT ?? process.env.TRIRMC_OS_PORT ?? OS_DEFAULT_PORT);
   const srv = createOsServer({
     port: osPort,
-    adminToken: process.env.TRIRMC_OS_ADMIN_TOKEN || undefined,
+    adminToken: (process.env.TCOS_ADMIN_TOKEN ?? process.env.TRIRMC_OS_ADMIN_TOKEN) || undefined,
     // 验收④生产形（CTO 补笔令）：start:os 起法 /v1/audit 可读——auditPath 注入
     auditPath: resolveOsAuditPath(),
   });

@@ -7,7 +7,7 @@
 // 下沉三件套 fail-closed/D-46 值面零回显。
 //
 // 端点形（本骨架 v1·以裁面为准）：
-//   GET  /healthz               → {ok, service:'trirmc-os', version, uptime_s}
+//   GET  /healthz               → {ok, service:'tri-company-os', legacy_service:'trirmc-os', version, uptime_s}
 //   POST /v1/executors/register → body{executor_id, capabilities[]} → {ok:true}（注册表内存面）
 //   GET  /v1/executors          → {ok, executors:[...]}（注册快照·审计面）
 //   GET  /v1/config/snapshot    → ConfigSnapshot（三值+配置体·payload 单一真源）
@@ -75,7 +75,7 @@ export function createOsServer(opts: OsServerOptions = {}) {
 
         if (url === '/healthz' && req.method === 'GET') {
           json(res, 200, {
-            ok: true, service: 'trirmc-os', port,
+            ok: true, service: 'tri-company-os', legacy_service: 'trirmc-os', port,
             version: snapshot.sink_version,
             uptime_s: Math.floor((Date.now() - startedAt) / 1000),
           });
@@ -183,6 +183,6 @@ if (IS_MAIN) {
     auditPath: resolveOsAuditPath(),
   });
   srv.listen().then(() => {
-    console.log(`[trirmc-os] listening on http://127.0.0.1:${osPort}（影子运行·daemon 8710 零触）`);
+    console.log(`[tri-company-os] listening on http://127.0.0.1:${osPort}（影子运行·daemon 8710 零触）`);
   });
 }

@@ -44,6 +44,15 @@ test('tj-1 六必缺拒（缺 dispatched_at/target_executor=拒写 false）', ()
   close();
 });
 
+test('tj-1 v1.1 status enum 拒（bogus_state=false）', () => {
+  const { s, close } = fresh();
+  const ok = s.recordTaskJournal({ taskId: 'T9', daemonTaskId: 'D9',
+    dispatchedAt: '2026-12-05T07:00:00Z', targetExecutor: 'x', status: 'bogus_state' });
+  assert.strictEqual(ok, false);
+  assert.strictEqual(s.getTaskJournal('T9'), null);
+  close();
+});
+
 test('tj-1 状态字段值域（dispatched/running/done/failed 落账形）', () => {
   const { s, close } = fresh();
   for (const st of ['dispatched', 'running', 'done', 'failed']) {

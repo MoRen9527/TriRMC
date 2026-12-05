@@ -65,7 +65,9 @@ export function createTriMCApp(env: TriMCEnv) {
     console.error(`[trirmc:mc] mc-store open failed (${env.mcDbPath}): ${(err as Error).message}`);
   }
   // tj-1（v1 反查面·定形 f1cae10ab §三）：开关 TCOS_TASK_JOURNAL/TRIRMC_OS_TASK_JOURNAL——
-  // **写点实时读**（off 热生效无需重启·STE 三态测简单化·判收注留痕）
+  // **写点实时读**（白盒/单进程态=热生效无需重启·STE 三态测简单化·CTO 判收注留痕）。
+  // 部署态注（CTO 15:25 裁·STE 勘正）：生产 daemon 经 systemd/启动器继承 env 快照——
+  // 改开关**仍须重启窗**（环境快照面非本函数读点面·防后人误省重启窗）。
   const taskJournalEnabled = (): boolean => {
     const v = (process.env.TCOS_TASK_JOURNAL ?? process.env.TRIRMC_OS_TASK_JOURNAL ?? 'on').toLowerCase();
     return v !== 'off' && v !== '0' && v !== 'false';

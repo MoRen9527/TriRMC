@@ -267,6 +267,9 @@ export class McStore {
     for (const k of ['task_id', 'daemon_task_id', 'dispatched_at', 'target_executor', 'status', 'daemon_stamped_at']) {
       if (!String((merged as Record<string, unknown>)[k] ?? '').trim()) return false;
     }
+    // v1.1（CTO 2026-12-05 15:25 裁 a·STE 观察①）：status enum 断言——违=拒写 false（零阻断同形）
+    const _st = String((merged as Record<string, unknown>).status ?? '');
+    if (!['dispatched', 'running', 'done', 'failed'].includes(_st)) return false;
     this.db.prepare(
       `INSERT INTO mc_task_journal (daemon_task_id, task_id, project, prd_branch, stage, dispatched_at,
         target_executor, status, output, error, daemon_stamped_at, os_run_id, history, updated_at)

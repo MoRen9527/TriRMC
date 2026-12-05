@@ -19,7 +19,7 @@
 - 端口：**8714**（矩阵顺延 8710 RMC/8711 RLC/8712 MMC/8713 MLC/8714 OS·env 覆 `TRIRMC_OS_PORT`）
 - 端点：`POST /v1/executors/register`｜`GET /v1/executors`｜`GET /v1/config/snapshot`｜`POST /v1/config/publish`（admin token 门）｜`POST /v1/notify`｜`GET /healthz`
 - 出向：`dispatchAsync`（dispatch-proxy）→ executor.execute 库级面（task_dispatched 事件落 audit journal）
-- env 前缀：现役 `TRIRMC_OS_*`（`TRIRMC_OS_PORT`/`TRIRMC_OS_AUDIT_PATH`/`TRIRMC_OS_ADMIN_TOKEN`）——**前缀正名（`TCOS_*`）候 CTO 裁**（双读形 `TCOS_X ?? TRIRMC_OS_X` 则部署面零改）
+- env 前缀：**双读形在役**（CTO 裁 2026-12-05）——`TCOS_PORT`/`TCOS_AUDIT_PATH`/`TCOS_ADMIN_TOKEN` 优先 ?? 旧 `TRIRMC_OS_*` 兜底（部署面零改·旧名一期兼容）
 
 ## 测试记录
 

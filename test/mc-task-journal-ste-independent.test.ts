@@ -82,9 +82,9 @@ test('S6 状态值域四值落账 + 非法值行为如实（实现不拒·只记
   for (const s of ['dispatched', 'running', 'done', 'failed']) {
     assert.equal(m.recordTaskJournal({ ...full, daemonTaskId: 'd-' + s, status: s } as never), true, s);
   }
-  // 观察：定形 §一 status=enum 四值·实现无非法值校验——如实探行为（不预设拒）
+  // v1.1 升严（CTO 2026-12-05 15:25 裁 a·观察①收严）：非法 status=拒写 false+不落账
   const weird = m.recordTaskJournal({ ...full, daemonTaskId: 'd-weird', status: 'bogus_state' } as never);
-  const row = weird ? m.getTaskJournal('d-weird') : null;
-  console.log('[STE-OBS] 非法 status 落账=', weird, '存量=', row ? String((row as Record<string, unknown>).status) : 'n/a');
+  assert.equal(weird, false, '非法 status 拒写');
+  assert.equal(m.getTaskJournal('d-weird'), null, '拒写不落账');
   m.close();
 });

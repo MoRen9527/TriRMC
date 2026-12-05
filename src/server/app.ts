@@ -431,6 +431,28 @@ export function createTriMCApp(env: TriMCEnv) {
           return;
         }
 
+        // tj-1（v1 反查面·定形 §四）：GET /internal/v1/tasks/:id（X-Internal-Token 经鉴权块）
+        {
+          const _tjMatch = /^\/internal\/v1\/tasks\/([^/?]+)$/.exec(req.url ?? '');
+          if (_tjMatch && req.method === 'GET') {
+            if (!taskJournalEnabled() || !mcStore) {
+              res.writeHead(404, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ status: 'fail', code: 'journal_disabled' }));
+              return;
+            }
+            let _task: Record<string, unknown> | null = null;
+            try { _task = mcStore.getTaskJournal(decodeURIComponent(_tjMatch[1])); } catch { _task = null; }
+            if (!_task) {
+              res.writeHead(404, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ status: 'fail', code: 'task_not_found' }));
+              return;
+            }
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ status: 'ok', task: _task }));
+            return;
+          }
+        }
+
         // ── GET /internal/v1/tasks ──
         // S7: Query unified task state across all TriLC nodes.
         if (req.url?.startsWith('/internal/v1/tasks') && req.method === 'GET') {
@@ -516,28 +538,6 @@ export function createTriMCApp(env: TriMCEnv) {
           res.writeHead(202, { 'content-type': 'application/json' });
           res.end(JSON.stringify(taskController.acceptPlaceholder()));
           return;
-
-        // tj-1（v1 反查面·定形 §四）：GET /internal/v1/tasks/:id（X-Internal-Token 经鉴权块）
-        {
-          const _tjMatch = /^\/internal\/v1\/tasks\/([^/?]+)$/.exec(req.url ?? '');
-          if (_tjMatch && req.method === 'GET') {
-            if (!taskJournalEnabled() || !mcStore) {
-              res.writeHead(404, { 'content-type': 'application/json' });
-              res.end(JSON.stringify({ status: 'fail', code: 'journal_disabled' }));
-              return;
-            }
-            let _task: Record<string, unknown> | null = null;
-            try { _task = mcStore.getTaskJournal(decodeURIComponent(_tjMatch[1])); } catch { _task = null; }
-            if (!_task) {
-              res.writeHead(404, { 'content-type': 'application/json' });
-              res.end(JSON.stringify({ status: 'fail', code: 'task_not_found' }));
-              return;
-            }
-            res.writeHead(200, { 'content-type': 'application/json' });
-            res.end(JSON.stringify({ status: 'ok', task: _task }));
-            return;
-          }
-        }
         }
 
         if (req.url === '/internal/v1/chat' && req.method === 'POST') {

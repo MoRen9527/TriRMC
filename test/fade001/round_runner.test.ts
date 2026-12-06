@@ -1447,3 +1447,26 @@ test('12-06 修：resolveWeekDir 短形推（staging/mount 共用面）', async 
   assert.equal(resolveWeekDir(td, 'W4').week, null);        // 形不合=invalid
   rmSync(td, { recursive: true, force: true });
 });
+
+test('14:50 治三件：联锁函数三态（待批未签拒/re-verify 无锚拒/re-verify 有锚放）', async () => {
+  const { checkPendingCharterInterlock } = await import('../../src/fade001/round_runner.ts');
+  const rd = mkdtempSync(path.join(tmpdir(), 'il-'));
+  const sd = path.join(rd, 'charter-staging', 'RUN-X');
+  mkdirSync(sd, { recursive: true });
+  writeFileSync(path.join(sd, 'charter-123.json'), JSON.stringify({ signed: 0 }), 'utf8');
+  // ① 未签拒绝
+  const r1 = checkPendingCharterInterlock({ runDir: rd, run_id: 'RUN-X' });
+  assert.equal(r1.blocked, true);
+  assert.equal(r1.code, 'ignite_refused_pending_charter');
+  // ② re-verify 无锚拒
+  const r2 = checkPendingCharterInterlock({ runDir: rd, re_verify: true });
+  assert.equal(r2.blocked, true);
+  assert.equal(r2.code, 're_verify_fix_ref_missing');
+  // ③ re-verify 有锚放行
+  const r3 = checkPendingCharterInterlock({ runDir: rd, re_verify: true, fix_ref: 'abc1234' });
+  assert.equal(r3.blocked, false);
+  // ④ 已签（signed:1）放行
+  writeFileSync(path.join(sd, 'charter-123.json'), JSON.stringify({ signed: 1 }), 'utf8');
+  assert.equal(checkPendingCharterInterlock({ runDir: rd }).blocked, false);
+  rmSync(rd, { recursive: true, force: true });
+});

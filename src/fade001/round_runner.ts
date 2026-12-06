@@ -248,6 +248,10 @@ export interface ChainRunner {
 
 export interface RoundParams {
   run_id: string;
+  /** CTO 2026-12-06 14:50 治三件（CEO 质疑缺口）：--re-verify 只读复验形（不产新件/不覆待批） */
+  re_verify?: boolean;
+  /** --re-verify/新 run 的修件锚（无锚=拒·re_verify_fix_ref_missing） */
+  fix_ref?: string;
   [k: string]: unknown;
 }
 
@@ -369,8 +373,57 @@ export interface LoopOutcome {
  * 状态机四支（225 款二）：debug=体内候裁决／test=直进／EXIT≥95=break+flag→prod／8 轮 FUSE=break 熔断。
  * prod 不入本循环（点火面拦截→单轮直走形·调用面守）。
  */
+/**
+ * CTO 2026-12-06 14:50 治三件（CEO 质疑缺口）①联锁②锚：
+ * 扫 <run-dir>/charter-staging/<RID>/charter-*.json——未签（signed 缺/0/false/空）且非 --re-verify
+ * 放行→拒启动 ignite_refused_pending_charter（exit 4 映射在调用面）；--re-verify 须带 --fix-ref
+ * （无锚=拒 re_verify_fix_ref_missing）。坏件=未签面保守（fail-closed）。
+ */
+export function checkPendingCharterInterlock(params: {
+  runDir?: string; run_id?: string; re_verify?: boolean; fix_ref?: string;
+}): { blocked: boolean; code?: string; detail?: string; pending_files?: string[] } {
+  const runDir = String(params.runDir ?? '');
+  if (params.re_verify && !String(params.fix_ref ?? '').trim()) {
+    return { blocked: true, code: 're_verify_fix_ref_missing',
+      detail: '--re-verify 须带 --fix-ref <commit>（无锚=拒）' };
+  }
+  if (!runDir) return { blocked: false };
+  const stagingRoot = path.join(runDir, 'charter-staging');
+  const pend: string[] = [];
+  try {
+    for (const rid of readdirSync(stagingRoot)) {
+      const rd2 = path.join(stagingRoot, rid);
+      let names: string[] = [];
+      try { names = readdirSync(rd2); } catch { continue; }
+      for (const fn2 of names) {
+        if (!/^charter-.*\.json$/.test(fn2)) continue;
+        const fp = path.join(rd2, fn2);
+        try {
+          const doc = JSON.parse(readFileSync(fp, 'utf8')) as Record<string, unknown>;
+          const sv = doc.signed;
+          const isSigned = !(sv === undefined || sv === null || sv === 0 || sv === '0'
+            || sv === false || sv === '');
+          if (!isSigned) pend.push(fp);
+        } catch { pend.push(fp); }
+      }
+    }
+  } catch { /* 目录缺=零待批 */ }
+  if (pend.length && !params.re_verify) {
+    return { blocked: true, code: 'ignite_refused_pending_charter',
+      detail: '待批件未签 ' + pend.length + ' 件——候 CEO 签批 or --re-verify（须 --fix-ref）',
+      pending_files: pend.slice(0, 3) };
+  }
+  return { blocked: false };
+}
+
 export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; checks?: Record<string, unknown> }): Promise<LoopOutcome> {
   ensureFlagInit(io);   // DP-038/T4 ②：初始化断言（首轮显式写 debug·缺省不再承担直进面）
+  // CTO 2026-12-06 14:50 治三件（CEO 质疑缺口）：启动联锁——待批未签→拒启动（--re-verify 例外须 --fix-ref）
+  const _ilock = checkPendingCharterInterlock({ runDir: String(ignite.params.runDir ?? ''), run_id: String(ignite.params.run_id ?? ''), re_verify: ignite.params.re_verify, fix_ref: ignite.params.fix_ref });
+  if (_ilock.blocked) {
+    return { exit: { kind: 'failed', detail: `${_ilock.code}: ${_ilock.detail ?? ''}` }, rounds_run: 0,
+      final_state: readRunnerState(io), rounds_started: 0 };
+  }
   const flagVol = readFlag(io);
   if (flagVol.flag === 'prod') {
     throw new Error('prod 不入 loop（点火面拦截→单轮直走形·D1 §一 prod 分支）');
@@ -945,6 +998,11 @@ export function backfillFromJoint(runDir: string): void {
  *  本钩子=debug 态专用·approver 恒 CEO（CTO 终审附注）；若将来多态复用→改走 flagApprovalOwner 派生。
  *  幂等：pending_charter_ref 已在=不重复生成；fail-closed：生成器拒/异常=state 不动，stderr 如实留痕。 */
 export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params: RoundParams): Promise<void> {
+  // CTO 12-06 14:50 治三件：--re-verify 只读复验形——不产新件/不覆待批（staging 写面全 skip 观察）
+  if (params.re_verify) {
+    appendStateJournal(String(params.runDir ?? ''), { event: 'charter_staging_skip_reverify', fix_ref: String(params.fix_ref ?? '') });
+    return;
+  }
   const runDir = typeof params.runDir === 'string' ? params.runDir : '';
   if (!runDir) return;
   const opinionsPath = path.join(runDir, 'opinions.json');
@@ -1223,6 +1281,23 @@ export async function tryCharterMount(io: RoundRunnerIo, st: RunnerState, params
     appendStateJournal(String(params.runDir ?? ''), { event: 'week_format_invalid', where: 'charter-mount', got: String(params.toWeek ?? '') });
     console.error('[fade001:charter-mount] tmvRoot/toWeek(长格式) missing (fail-closed)'); return;
   }
+  // CTO 12-06 14:50 治三件③：同 run 重跑禁产第二份（exist→skip 观察·待批唯一=第 7 跑那份）
+  try {
+    const _treesRoot = path.join(tmvRoot, 'docs', 'workflow', 'operating-records', week, 'trees');
+    for (const _tn of readdirSync(_treesRoot)) {
+      if (!_tn.startsWith('fade001-evolve-')) continue;
+      const _mp = path.join(_treesRoot, _tn, 'mount-manifest.json');
+      if (!existsSync(_mp)) continue;
+      try {
+        const _md = JSON.parse(readFileSync(_mp, 'utf8')) as Record<string, unknown>;
+        if (String(_md.run_id ?? '') === String(params.run_id ?? '')) {
+          appendStateJournal(String(params.runDir ?? ''), { event: 'mount_skipped_existing', run_id: String(params.run_id ?? ''), tree: _tn });
+          console.error(`[fade001:charter-mount] 同 run 已挂（${_tn}）——skip 观察不新写`);
+          return;
+        }
+      } catch { /* 坏 manifest=继续扫 */ }
+    }
+  } catch { /* trees 目录缺=零既有 */ }
   const stamp = io.nowIso().replace(/[-:.]/g, '');
   const dir = path.join(tmvRoot, 'docs', 'workflow', 'operating-records', week, 'trees', `fade001-evolve-${stamp}`);
   try {

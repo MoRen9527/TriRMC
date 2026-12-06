@@ -1475,3 +1475,13 @@ test('15:01 exit 4 断言：interlockExitCode 两码→4·余→0', async () => 
   assert.equal(interlockExitCode({ kind: 'failed', detail: 'other failure' }), 0);
   assert.equal(interlockExitCode(null), 0);
 });
+
+test('15:3x 版本分层 C 面：checkCostPreauth 三态（缺拒/mock 免/有授权放）', async () => {
+  const { checkCostPreauth } = await import('../../src/fade001/round_runner.ts');
+  const td = mkdtempSync(path.join(tmpdir(), 'cp-'));
+  assert.equal(checkCostPreauth(td, 'run-1').code, 'cost_preauth_missing');
+  assert.equal(checkCostPreauth(td, 'devmock-9').code, 'mock_exempt');
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', cap_cny: 10 }), 'utf8');
+  assert.equal(checkCostPreauth(td, 'run-1').code, 'ok');
+  rmSync(td, { recursive: true, force: true });
+});

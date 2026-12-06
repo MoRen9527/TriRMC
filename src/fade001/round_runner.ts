@@ -390,6 +390,29 @@ export function interlockExitCode(exit: LoopExitReason | null | undefined): numb
   return 0;
 }
 
+
+/** CTO 2026-12-06 7008b0559 §二（成本门·正式·FSD 实施）：run 启动面 cost_preauth 前置断言——
+ *  预发布（非 mock）run 无 <run-dir>/cost-preauth.json（approved_by 缺）=blocked cost_preauth_missing；
+ *  mock run（env FADE_MOCK=1 或 run_id devmock- 前缀）免（两账隔离族形）。 */
+export function checkCostPreauth(runDir: string, runId: string): { ok: boolean; code?: string; detail?: string } {
+  const rid = String(runId ?? '');
+  const mock = ['1', 'true', 'yes'].includes(String(process.env.FADE_MOCK ?? '').toLowerCase()) || rid.startsWith('devmock-');
+  if (mock) return { ok: true, code: 'mock_exempt' };
+  const fp = path.join(String(runDir ?? ''), 'cost-preauth.json');
+  if (!existsSync(fp)) {
+    return { ok: false, code: 'cost_preauth_missing', detail: 'cost-preauth.json 缺（预发布 run 须 CFO 预授权面）' };
+  }
+  try {
+    const doc = JSON.parse(readFileSync(fp, 'utf8')) as Record<string, unknown>;
+    if (!String(doc.approved_by ?? '').trim()) {
+      return { ok: false, code: 'cost_preauth_missing', detail: '预授权面 approved_by 缺' };
+    }
+  } catch (e) {
+    return { ok: false, code: 'cost_preauth_missing', detail: '预授权件不可解析' };
+  }
+  return { ok: true, code: 'ok' };
+}
+
 export function checkPendingCharterInterlock(params: {
   runDir?: string; run_id?: string; re_verify?: boolean; fix_ref?: string; tmvRoot?: string; toWeek?: string;
 }): { blocked: boolean; code?: string; detail?: string; pending_files?: string[] } {

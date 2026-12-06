@@ -20,7 +20,7 @@
 // D-47 nowIso=进程内现查原值（件内零推算）。
 
 import { makeChainRunner } from '../src/fade001/chain_runner.js';
-import { probeActivationGate, runLoop, interlockExitCode } from '../src/fade001/round_runner.js';
+import { probeActivationGate, runLoop, interlockExitCode, checkCostPreauth } from '../src/fade001/round_runner.js';
 import type { RoundRunnerIo } from '../src/fade001/round_runner.js';
 // DP-20261123-032（D-91 链跑期禁推）：链跑态 marker——启动写/退出删/闸端 stale>2h 保护
 import { writeChainMarker, clearChainMarker, writeChainMarkerRef, clearChainMarkerRef } from '../src/fade001/chain_marker.js';
@@ -89,6 +89,14 @@ async function main(): Promise<void> {
     activationProbe: (c) => probeActivationGate({ triCompanyRoot: a.triCompanyRoot, pythonBin: a.pythonBin }, c),
   };
 
+  // CTO 7008b0559 §二（成本门·FSD 实施）：预发布 run 无 CFO 预授权面=拒（mock run 免·两账隔离族）
+  const _cpre = checkCostPreauth(a.runDir, a.runId);
+  if (!_cpre.ok) {
+    process.stderr.write(`ignite refused: ${_cpre.code}: ${_cpre.detail ?? ''}
+`);
+    process.exitCode = 4;
+    return;
+  }
   const outcome = await runLoop(io, {
     params: {
       run_id: a.runId,

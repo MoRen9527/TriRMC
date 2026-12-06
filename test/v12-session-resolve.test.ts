@@ -104,3 +104,15 @@ test('v1.4b runAsUser 缺→直接跑（旧形兼容）', () => {
   const r = buildArgs('dsh', ['--profile', 'headless', 't'], {} as never);
   assert.equal(r.bin, 'dsh');
 });
+
+// v1.5（CTO 10:46 裁）：cwd 注入不被 spread 覆盖（对象形断言）
+test('v1.5 send options 构造形：cwd 注入在 spread 之后（末位胜）', () => {
+  // 复刻 app.ts 构造序：[...bridgeOptions, cwd 注入, messageTimeoutMs]——cwd 键应在 spread 后
+  const bridgeOptions = { cwd: '/default/cwd', messageTimeoutMs: 120000 };
+  const seatCwd = '/home/fleet/.dsh-workspaces/r-duty-ste';
+  const opts = { ...bridgeOptions, cwd: seatCwd, messageTimeoutMs: 420000 };
+  assert.equal(opts.cwd, seatCwd, 'cwd 注入不被默认覆盖');
+  // 反例形（重复 spread 在后=覆盖回默认）——断言此形为该删对象
+  const bad = { ...bridgeOptions, cwd: seatCwd, ...bridgeOptions };
+  assert.equal(bad.cwd, '/default/cwd', '重复 spread 在后=cwd 被回默认（v1.5 根因形）');
+});

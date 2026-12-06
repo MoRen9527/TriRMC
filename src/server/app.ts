@@ -281,7 +281,6 @@ export function createTriMCApp(env: TriMCEnv) {
           const bridge = await sendMessage(_rid.sessionId, body.message, {
             ...bridgeOptions,
             cwd: seatCwdForSend(session.agentId || session.name, bridgeOptions) ?? bridgeOptions.cwd,   // v1.3 席位 cwd 注入
-            ...bridgeOptions,
             messageTimeoutMs: perCallTimeout,
           });
           if (bridge.ok) {

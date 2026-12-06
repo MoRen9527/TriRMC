@@ -380,15 +380,24 @@ export interface LoopOutcome {
  * （无锚=拒 re_verify_fix_ref_missing）。坏件=未签面保守（fail-closed）。
  */
 export function checkPendingCharterInterlock(params: {
-  runDir?: string; run_id?: string; re_verify?: boolean; fix_ref?: string;
+  runDir?: string; run_id?: string; re_verify?: boolean; fix_ref?: string; tmvRoot?: string; toWeek?: string;
 }): { blocked: boolean; code?: string; detail?: string; pending_files?: string[] } {
   const runDir = String(params.runDir ?? '');
   if (params.re_verify && !String(params.fix_ref ?? '').trim()) {
     return { blocked: true, code: 're_verify_fix_ref_missing',
       detail: '--re-verify 须带 --fix-ref <commit>（无锚=拒）' };
   }
-  if (!runDir) return { blocked: false };
-  const stagingRoot = path.join(runDir, 'charter-staging');
+  // CTO 14:55：判据位已移 TMV 面——runDir 不再参与扫描（保留参面兼容调用）
+  // CTO 2026-12-06 14:55 判据位修：charter 成束落位=**TMV 仓面**（原 <run-dir>/charter-staging 恒空=放行漏拦）
+  const _tmv = String(params.tmvRoot ?? '');
+  const _tw = String(params.toWeek ?? '');
+  let stagingRoot = '';
+  if (_tmv && _tw) {
+    const _op = path.join(_tmv, 'docs', 'workflow', 'operating-records');
+    const _wk = resolveWeekDir(_op, _tw).week;
+    if (_wk) stagingRoot = path.join(_op, _wk, 'charter-staging');
+  }
+  if (!stagingRoot) return { blocked: false };   // 两表面缺=零待批（放行照前）
   const pend: string[] = [];
   try {
     for (const rid of readdirSync(stagingRoot)) {
@@ -419,7 +428,7 @@ export function checkPendingCharterInterlock(params: {
 export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; checks?: Record<string, unknown> }): Promise<LoopOutcome> {
   ensureFlagInit(io);   // DP-038/T4 ②：初始化断言（首轮显式写 debug·缺省不再承担直进面）
   // CTO 2026-12-06 14:50 治三件（CEO 质疑缺口）：启动联锁——待批未签→拒启动（--re-verify 例外须 --fix-ref）
-  const _ilock = checkPendingCharterInterlock({ runDir: String(ignite.params.runDir ?? ''), run_id: String(ignite.params.run_id ?? ''), re_verify: ignite.params.re_verify, fix_ref: ignite.params.fix_ref });
+  const _ilock = checkPendingCharterInterlock({ runDir: String(ignite.params.runDir ?? ''), run_id: String(ignite.params.run_id ?? ''), re_verify: ignite.params.re_verify, fix_ref: ignite.params.fix_ref, tmvRoot: String(ignite.params.tmvRoot ?? ''), toWeek: String(ignite.params.toWeek ?? '') });
   if (_ilock.blocked) {
     return { exit: { kind: 'failed', detail: `${_ilock.code}: ${_ilock.detail ?? ''}` }, rounds_run: 0,
       final_state: readRunnerState(io), rounds_started: 0 };

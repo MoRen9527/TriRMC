@@ -1350,7 +1350,7 @@ export interface RollbackResult { rolled: boolean; streak: number; stopBuild: bo
 
 /** 回退一代：分支重置到施工前基线（st.last_build_base）·致败计数·连续两次致败=setFlag debug 真切态。
  *  基线取不到=如实报「基线不明不回退」（不猜父提交〔复核修2〕）。 */
-export function rollbackLastBuild(io: RoundRunnerIo, st: RunnerState, tcBase: string): RollbackResult {
+export function rollbackLastBuild(io: RoundRunnerIo, st: RunnerState, tcBase: string, runDir?: string): RollbackResult {
   st.build_fail_streak = (st.build_fail_streak ?? 0) + 1;
   const streak = st.build_fail_streak;
   const stop = streak >= 2;
@@ -1393,6 +1393,16 @@ export function rollbackLastBuild(io: RoundRunnerIo, st: RunnerState, tcBase: st
       st.flag_state = 'debug';
     } catch { /* 切态失败留痕于调用方 */ }
   }
+  // cto-7（CTO 18:07 复工令）：**回滚演练生产形锚**——回退成功即落 rollback-drill.json
+  // （run_id 同串·head_after=施工前基线·pending=false·streak 递增）→close 面校验（缺 drill=门拒）
+  try {
+    if (runDir) {
+      writeFileSync(path.join(runDir, 'rollback-drill.json'), JSON.stringify({
+        rollback_drill_version: '1.0.0', at: io.nowIso(),
+        branch, head_after: base, pending: false, streak,
+      }, null, 2) + String.fromCharCode(10), 'utf8');
+    }
+  } catch { /* drill 写败零阻断 */ }
   return { rolled: true, streak, stopBuild: stop, detail: `回退一代到基线 ${base.slice(0, 8)}·致败计数=${streak}${stop ? '·连续两次=已切debug' : ''}` };
 }
 
@@ -1411,7 +1421,7 @@ export function maybeChainFailRollback(io: RoundRunnerIo, st: RunnerState, param
     appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback_skipped', reason: 'tc_root_missing' });
     return;
   }
-  const rb = rollbackLastBuild(io, st, tcBase);
+  const rb = rollbackLastBuild(io, st, tcBase, String(params.runDir ?? '') || undefined);
   appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback', trigger: 'chain_fail', streak: rb.streak, stop: rb.stopBuild, detail: rb.detail });
   console.error(`[fade001:build-rollback] ${rb.detail}`);
 }
@@ -1482,7 +1492,7 @@ export function maybeScoreDropRollback(io: RoundRunnerIo, st: RunnerState, param
     appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback_skipped', reason: 'tc_root_missing' });
     return;
   }
-  const rb = rollbackLastBuild(io, st, tcBase);
+  const rb = rollbackLastBuild(io, st, tcBase, String(params.runDir ?? '') || undefined);
   appendStateJournal(String(params.runDir ?? ''), { event: 'build_rollback', trigger: 'score_drop', prev_avg: prevAvg, cur_avg: curAvg, streak: rb.streak, stop: rb.stopBuild, detail: rb.detail });
   console.error(`[fade001:build-rollback] ${rb.detail}（prev=${prevAvg} cur=${curAvg}）`);
 }

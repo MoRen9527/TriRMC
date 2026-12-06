@@ -219,14 +219,14 @@ export interface RunnerState {
   test_no_high_streak?: number;
   /** N 落实形（CTO 21:47）：上线资格——首次转态到 prod 置 true·永久（N=8）；false/缺=N=2（测试期）。 */
   online_qualified?: boolean;
-  // P4 批准权载体（CTO 卷 be7afadff §二·CEO 决议戊）：任务书派生链的审批挂载面
-  pending_charter_ref?: string | null;     // 待批任务书引用（派生任务书生成后挂载）
+  // P4 批准权载体（CTO 卷 be7afadff §二·CEO 决议戊）：需求说明书（requirement spec·原称任务书）派生链的审批挂载面
+  pending_charter_ref?: string | null;     // 待批需求说明书引用（requirement spec·派生生成后挂载）
   // DP-014 守卫双修（CTO 规格 2026-11-23）：pending 所属 runId（跨 run 判重锚·旧 run 残留不挡新联审）
   charter_run_id?: string | null;
   /** DP-030（CTO 急修·一纸一轮）：裁决件消费戳 `<run_id>:<round_count>` */
   ruling_consumed_ref?: string | null;
   // charter_approval 值表登记（CTO 附注 2026-11-21·防枚举漂散·照 rubric_defect 先例）：
-  //   null = 未派生（无待批任务书）· 'CEO'/'COS' = 待批态（属主名·钩子写入）
+  //   null = 未派生（无待批需求说明书）· 'CEO'/'COS' = 待批态（属主名·钩子写入）
   //   'APPROVED_CEO'/'APPROVED_COS' = 已批态（挂载 choreography 后更新·拾取面可见）
   charter_approval?: 'CEO' | 'COS' | 'APPROVED_CEO' | 'APPROVED_COS' | null;
   round_history?: Array<{ round: number; average?: number | null; flag?: FlagState | null; at?: string }> | null;
@@ -989,7 +989,7 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
         // 修9：暂存仓=本仓（TMV·当周目录——挂载步已用的同仓根参数），非 TriCompany
         const stageDir = path.join(tmvRootS, 'docs', 'workflow', 'operating-records', week, 'charter-staging', runId);
         mkdirSync(stageDir, { recursive: true });
-        // 成束：任务书 + 来源件（同束·断言写束内仓内相对路径；原件只进溯源字段〔CTO 修1〕）
+        // 成束：需求说明书（requirement spec·原称任务书）+ 来源件（同束·断言写束内仓内相对路径；原件只进溯源字段〔CTO 修1〕）
         const srcDir = path.join(stageDir, 'sources');
         mkdirSync(srcDir, { recursive: true });
         const stageFile = path.join(stageDir, `charter-${io.nowIso().replace(/[-:.]/g, '')}.json`);

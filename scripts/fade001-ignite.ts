@@ -9,7 +9,8 @@
 // 首轮毕知情停点（COO 释放令条款④）：gate first_round_pending=stop→链毕停面候 CEO 知情
 // 放行→呈报 BOD 链→放行候 COO 定谳令（停点语义=gateVerdict fail-closed 铸形）。
 //
-// 用法（产线跑面=sg /srv/fleet/TriRMC·TC 检出=/srv/fleet/TriCompany 929 现位）：
+// 用法（**产线跑面=河源** /srv/fleet/TriRMC·TC 检出=/srv/fleet/TriCompany 929 现位）：
+// 【机位勘正 2026-12-06·BOD 令】旧注「产线跑面=sg」=历史注（v7 时代面）·今晨点火三笔误落 sg 撞 preflight hostname 断言（rc=2 留档）——**现役=河源**（preflight 断言 iZf8ziw=河源·代码正身权威）。
 //   tsx scripts/fade001-ignite.ts --run-dir <dir> --run-id <id> \
 //     --from-week 2026-W47 --to-week 2026-W48 --start-date 2026-11-23 \
 //     --tmv-root /srv/fleet/TriMetaverse --tri-company-root /srv/fleet/TriCompany \

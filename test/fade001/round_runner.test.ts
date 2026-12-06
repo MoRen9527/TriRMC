@@ -1549,3 +1549,13 @@ test('17:14 mock 产物隔离：mock:true 水印件 skip 联锁', async () => {
   assert.equal(checkPendingCharterInterlock({ tmvRoot: td, toWeek: 'W50' }).code, 'ignite_refused_pending_charter');
   rmSync(td, { recursive: true, force: true });
 });
+
+test('18:09 嵌套解包：checkCostPreauth 兼容 {cost_preauth:{…}}/平铺', async () => {
+  const { checkCostPreauth } = await import('../../src/fade001/round_runner.ts');
+  const td = mkdtempSync(path.join(tmpdir(), 'nu-'));
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ cost_preauth: { approved_by: 'CFO', cap_cny: 10 } }), 'utf8');
+  assert.equal(checkCostPreauth(td, 'r1').code, 'ok');
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', cap_cny: 10 }), 'utf8');
+  assert.equal(checkCostPreauth(td, 'r1').code, 'ok');
+  rmSync(td, { recursive: true, force: true });
+});

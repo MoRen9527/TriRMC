@@ -405,6 +405,9 @@ export function checkCostPreauth(runDir: string, runId: string): { ok: boolean; 
   let doc: Record<string, unknown>;
   try {
     doc = JSON.parse(readFileSync(fp, 'utf8')) as Record<string, unknown>;
+    // CTO 2026-12-06 18:09 裁（形差假拒闭环）：兼容嵌套 {cost_preauth:{…}}/平铺两形
+    const _inner = doc.cost_preauth;
+    if (_inner && typeof _inner === 'object') doc = _inner as Record<string, unknown>;
   } catch {
     return { ok: false, code: 'cost_preauth_missing', detail: '预授权件不可解析' };
   }

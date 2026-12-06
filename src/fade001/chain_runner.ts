@@ -374,8 +374,19 @@ export function makeChainRunner(paths: ChainRunnerPaths): ChainRunner & { stages
       const _rm = JSON.parse(readFileSync(path.join(runDir, '.ceo-ruling-consumed.json'), 'utf8')) as Record<string, unknown>;
       _rulingReceipt.run_id = _rm.run_id ?? null;
     } catch { /* 无戳零阻断 */ }
+    // cto-3 补落（dp020-B 笔实证缺失·fe2-4 同支补）+fe2-4 R4 接驳三链信号（不改链序）：
+    // approval_chain_seen=本 run journal 审批链事件在场；ipd_bridge_signal=本体侧可判信号面
+    // （receipt_in/advance2_out 由 stage machine 侧消费·回执门面照）。
+    let _apSeen2 = false;
+    try {
+      const _jl2 = readFileSync(path.join(runDir, 'chain-journal.jsonl'), 'utf8');
+      _apSeen2 = _jl2.includes('"event": "approval_chain"') || _jl2.includes('\"event\": \"approval_chain\"');
+    } catch { /* 读败=未见 */ }
+    const _bridgeSig2 = { advance_in: true, dispatch_out: true, fade10_running: true,
+      receipt_in: proj.ok, advance2_out: proj.ok && _apSeen2 };
     appendChainJournal(runDir, { event: 'chain_end', ok: proj.ok, failed_stage: null,
-      d91_marker: _endD91, ruling_receipt: _rulingReceipt });
+      d91_marker: _endD91, ruling_receipt: _rulingReceipt,
+      approval_chain_seen: _apSeen2, ipd_bridge_signal: _bridgeSig2 });
     return {
       ok: proj.ok,
       run_dir: runDir,

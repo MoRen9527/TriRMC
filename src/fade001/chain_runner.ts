@@ -263,7 +263,7 @@ export function makeChainRunner(paths: ChainRunnerPaths): ChainRunner & { stages
     // 差异清单具名于 docs/registry/stage-dual-form.json（cto-1 单一真源以声明件为锚）。
     let _dual: Record<string, unknown> = { active_form: 'ts', fallback_form: 'python', diffs_count: 5 };
     try {
-      const _df = JSON.parse(readFileSync(path.join(p.paths.triCompanyRoot, 'docs', 'registry', 'stage-dual-form.json'), 'utf8')) as Record<string, unknown>;
+      const _df = JSON.parse(readFileSync(path.join(paths.triCompanyRoot, 'docs', 'registry', 'stage-dual-form.json'), 'utf8')) as Record<string, unknown>;
       _dual.diffs_count = Array.isArray(_df.diffs) ? (_df.diffs as unknown[]).length : 0;
     } catch { /* 声明件读败=留默认数（零阻断） */ }
     appendChainJournal(runDir, { event: 'chain_start', run_id: p.run_id, resume_stage: resumeStage, d91_marker: _d91, dual_form_gate: _dual });

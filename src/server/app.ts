@@ -25,6 +25,7 @@ import {
   listAgents,
   sendMessage,
   resolveSessionId,
+  seatCwdForSend,
   writeSeatRegistration,
   buildRegistry,
   type AgentSession,
@@ -278,6 +279,8 @@ export function createTriMCApp(env: TriMCEnv) {
             return;
           }
           const bridge = await sendMessage(_rid.sessionId, body.message, {
+            ...bridgeOptions,
+            cwd: seatCwdForSend(session.agentId || session.name, bridgeOptions) ?? bridgeOptions.cwd,   // v1.3 席位 cwd 注入
             ...bridgeOptions,
             messageTimeoutMs: perCallTimeout,
           });

@@ -390,3 +390,25 @@ export function writeSeatRegistration(seat: string, sessionId: string, cwd: stri
     return false;
   }
 }
+
+
+/** v1.3（CTO 定形 05016077f·STE b 复验红第三层）：席位 workspace 真位现探——
+ *  实锚（2026-12-06 R-HY 现探）：`.dsh-workspaces/<seat>`=13 席全齐真位；
+ *  `.dsh/workspaces/<seat>`=dsh 自身 store 面（仅 cos/pm）。**禁推定·两形探真取存者**。 */
+export function seatWorkspacePath(seat: string, opts: SessionBridgeOptions = {}): string | null {
+  const o = { ...DEFAULT_OPTIONS, ...opts };
+  const home = o.runAsUser ? `/home/${o.runAsUser}` : process.env.HOME || '';
+  const cands = [
+    join(home, '.dsh-workspaces', seat),
+    join(home, '.dsh', 'workspaces', seat),
+  ];
+  for (const c of cands) {
+    if (existsSync(c)) return c;
+  }
+  return null;
+}
+
+/** v1.3 cwd 注入（send 面·session 记录位与调用 cwd 须匹配）：有席位用席位·无则返 undefined（不注入）。 */
+export function seatCwdForSend(seat: string, opts: SessionBridgeOptions = {}): string | undefined {
+  return seatWorkspacePath(seat, opts) ?? undefined;
+}

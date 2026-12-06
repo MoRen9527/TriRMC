@@ -57,3 +57,36 @@ test('v1.2 seatRegPath 形：~/.dsh/sessions/<seat>.json', () => {
   assert.ok(p.endsWith('r-duty-rdt.json'));
   assert.ok(p.includes('.dsh'));
 });
+
+// v1.3（CTO 05016077f）：席位 workspace 真位现探+send cwd 注入
+import { seatWorkspacePath, seatCwdForSend } from '../src/orchestration/session-bridge.js';
+import { mkdirSync as _mk } from 'node:fs';
+
+test('v1.3 seatWorkspacePath：.dsh-workspaces 真位优先', () => {
+  const td = mkdtempSync(join(tmpdir(), 'v13-'));
+  const old = process.env.HOME;
+  process.env.HOME = td;
+  try {
+    _mk(join(td, '.dsh-workspaces', 'r-duty-ste'), { recursive: true });
+    const p = seatWorkspacePath('r-duty-ste');
+    assert.ok(p?.includes('.dsh-workspaces'), String(p));
+  } finally {
+    process.env.HOME = old;
+    rmSync(td, { recursive: true, force: true });
+  }
+});
+
+test('v1.3 seatWorkspacePath：两形探真·缺=null', () => {
+  const td = mkdtempSync(join(tmpdir(), 'v13b-'));
+  const old = process.env.HOME;
+  process.env.HOME = td;
+  try {
+    _mk(join(td, '.dsh', 'workspaces', 'r-duty-cos'), { recursive: true });
+    assert.ok(seatWorkspacePath('r-duty-cos')?.includes('workspaces'));
+    assert.equal(seatWorkspacePath('r-duty-none'), null);
+    assert.equal(seatCwdForSend('r-duty-none'), undefined);
+  } finally {
+    process.env.HOME = old;
+    rmSync(td, { recursive: true, force: true });
+  }
+});

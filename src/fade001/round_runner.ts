@@ -978,9 +978,11 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
     // 记待批——批门只在消费处判（挂载步/施工步·两处已加）。失败只留痕不阻轮。
     try {
       // R3 修（CTO 施工单）：toWeek（服务下一轮）+长格式归一（短形→null→fail-closed 拒+journal）
-      const week = normWeek(params.toWeek);
-      const runId = String(params.run_id ?? 'unknown');
+      // COS/CTO 12-06 13:31 裁：normWeek（仅 long）→resolveWeekDir（短形唯一后缀推/不猜年/ambiguous 拒·零语义放松）
       const tmvRootS = String(params.tmvRoot ?? '');
+      const _wkStage = resolveWeekDir(path.join(tmvRootS, 'docs', 'workflow', 'operating-records'), params.toWeek);
+      const week = _wkStage.week;
+      const runId = String(params.run_id ?? 'unknown');
       if (!week) {
         appendStateJournal(String(params.runDir ?? ''), { event: 'week_format_invalid', where: 'charter-staging', got: String(params.toWeek ?? '') });
       } else if (tmvRootS) {
@@ -1212,7 +1214,9 @@ export async function tryCharterMount(io: RoundRunnerIo, st: RunnerState, params
   }
   // R3 修：toWeek（服务下一轮）+长格式归一（短形→null→fail-closed）
   const tmvRoot = typeof params.tmvRoot === 'string' ? params.tmvRoot : '';
-  const week = normWeek(params.toWeek);
+  // COS/CTO 12-06 13:31 裁：resolveWeekDir（短形后缀推/不猜年/ambiguous 拒·零语义放松）
+  const _wkMount = resolveWeekDir(path.join(tmvRoot, 'docs', 'workflow', 'operating-records'), params.toWeek);
+  const week = _wkMount.week;
   if (!tmvRoot || !week) {
     appendStateJournal(String(params.runDir ?? ''), { event: 'week_format_invalid', where: 'charter-mount', got: String(params.toWeek ?? '') });
     console.error('[fade001:charter-mount] tmvRoot/toWeek(长格式) missing (fail-closed)'); return;

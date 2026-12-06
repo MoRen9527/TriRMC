@@ -1433,3 +1433,17 @@ test('DP-058-3 ⑤消化清零后施工步可再触发（候选字段已清空=�
       `施工步再触发（施工体后行）: ${out.reason}`);
   } finally { if (prev === undefined) delete process.env[DP058_ENV]; else process.env[DP058_ENV] = prev; restore(); rmSync(runDir, { recursive: true, force: true }); }
 });
+
+
+test('12-06 修：resolveWeekDir 短形推（staging/mount 共用面）', async () => {
+  const { resolveWeekDir } = await import('../../src/fade001/round_runner.ts');
+  const td = mkdtempSync(path.join(tmpdir(), 'wk-'));
+  mkdirSync(path.join(td, '2026-W49'), { recursive: true });
+  mkdirSync(path.join(td, '2026-W48'), { recursive: true });
+  assert.equal(resolveWeekDir(td, 'W49').week, '2026-W49');
+  assert.equal(resolveWeekDir(td, 'W49').code, 'inferred');
+  assert.equal(resolveWeekDir(td, '2026-W49').code, 'long');
+  assert.equal(resolveWeekDir(td, 'W50').week, null);        // 零候选=ambiguous 拒
+  assert.equal(resolveWeekDir(td, 'W4').week, null);        // 形不合=invalid
+  rmSync(td, { recursive: true, force: true });
+});

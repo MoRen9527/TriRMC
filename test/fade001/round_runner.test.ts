@@ -959,8 +959,8 @@ test('DP-014 hook spawn env/cwd 自足：子进程 cwd=TC根·PYTHONPATH 含 TC�
 
 test('§七 五案：迁移表四态 + 人工无卷违例', async () => {
   const { nextStateTransition, stateIntegrity } = await import('../../src/fade001/round_runner.ts');
-  assert.deepEqual(nextStateTransition('debug', { a: 91, b: 91 }), {
-    from: 'debug', to: 'test', rule: 'S7-debug-to-test', basis: [91, 91] });
+  assert.deepEqual(nextStateTransition('debug', { a: 96, b: 96 }), {   // CEO 12-06 令：门槛 95
+    from: 'debug', to: 'test', rule: 'S7-debug-to-test', basis: [96, 96] });
   assert.equal(nextStateTransition('test', { a: 95, b: 95 }), null);
   assert.equal(nextStateTransition('test', { a: 95.1, b: 95.1 })?.to, 'prod');
   assert.equal(nextStateTransition('prod', { a: 95, b: 94 })?.rule, 'S7-prod-to-test');

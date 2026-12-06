@@ -99,7 +99,8 @@ export function nextStateTransition(current: FlagState, s: StateSignals): StateT
   const b = typeof s.b === 'number' ? s.b : null;
   const n = typeof s.failN === 'number' ? s.failN : 3;
   const failStreak = s.failStreak ?? 0;
-  if (current === 'debug' && a !== null && b !== null && a > 90 && b > 90) {
+  // CEO 2026-12-06 令：debug→test 门槛 **A>95 且 B>95**（原 90·进 test 至少跑一轮·持续双>95 送 prod）
+  if (current === 'debug' && a !== null && b !== null && a > 95 && b > 95) {
     return { from: 'debug', to: 'test', rule: 'S7-debug-to-test', basis: [a, b] };
   }
   if (current === 'test' && a !== null && b !== null && a > 95 && b > 95) {

@@ -957,6 +957,19 @@ test('DP-014 hook spawn env/cwd 自足：子进程 cwd=TC根·PYTHONPATH 含 TC�
   }
 });
 
+test('DP-C8 两轴分离：debug→test 真跑双>70（新门槛·负路径双<70 零转·拒因面）', async () => {
+  const { nextStateTransition } = await import('../../src/fade001/round_runner.ts');
+  // 正路径：真跑联审 A/B 双>70（预发布层「账面可信线」·新门槛 70/95 分档）
+  const up = nextStateTransition('debug', { a: 71, b: 72 });
+  assert.equal(up?.to, 'test'); assert.equal(up?.rule, 'S7-debug-to-test');
+  // 负路径：双<=70 零转（拒因=未达线·非 mock 分依据面）
+  assert.equal(nextStateTransition('debug', { a: 70, b: 71 }), null, '边界 70 不含（>70 严）');
+  assert.equal(nextStateTransition('debug', { a: 50, b: 50 }), null, 'mock 参考分双 50 零转（CEO 红线：mock 分不作晋级依据）');
+  assert.equal(nextStateTransition('debug', { a: 70, b: 40 }), null, '单侧未达=零转');
+  // test→prod 双>95 照旧（两轴分离后运行态轴 prod 级不变）
+  assert.equal(nextStateTransition('test', { a: 96, b: 96 })?.to, 'prod');
+  assert.equal(nextStateTransition('test', { a: 95.5, b: 94 }) , null, 'prod 单侧未达');
+});
 test('§七 五案：迁移表四态 + 人工无卷违例', async () => {
   const { nextStateTransition, stateIntegrity } = await import('../../src/fade001/round_runner.ts');
   assert.deepEqual(nextStateTransition('debug', { a: 96, b: 96 }), {   // CEO 12-06 令：门槛 95

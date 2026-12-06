@@ -99,8 +99,12 @@ export function nextStateTransition(current: FlagState, s: StateSignals): StateT
   const b = typeof s.b === 'number' ? s.b : null;
   const n = typeof s.failN === 'number' ? s.failN : 3;
   const failStreak = s.failStreak ?? 0;
-  // CEO 2026-12-06 令：debug→test 门槛 **A>95 且 B>95**（原 90·进 test 至少跑一轮·持续双>95 送 prod）
-  if (current === 'debug' && a !== null && b !== null && a > 95 && b > 95) {
+  // DP-第二轮 IPD C8（任务书 v1.4·CTO 勘正卷 a5fe2a86b 两轴分离定形·CEO 批 3382n282 门槛值确认）：
+  // 运行态轴按 flag 态读门槛——debug→test=真跑联审 A/B 双>70（预发布层「账面可信线」）／
+  // test→prod=双>95（生产级·现门槛照）。**仅真跑分入判定**（mock 参考分不作晋级依据=CEO
+  // 红线）；版本层晋级（R→P→prod）走 version_tier_gate 四断门（ipd_stage_machine
+  // assert_version_tier·不含分·1c32b8d 正式门已落）——两轴分离零互叠。
+  if (current === 'debug' && a !== null && b !== null && a > 70 && b > 70) {
     return { from: 'debug', to: 'test', rule: 'S7-debug-to-test', basis: [a, b] };
   }
   if (current === 'test' && a !== null && b !== null && a > 95 && b > 95) {

@@ -23,7 +23,7 @@
 // +CTO 门禁五判据+fsd-t2-design-20261116.md 方案卷（一审绿 PASS）
 
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -310,4 +310,83 @@ export function buildRegistry(sessions: AgentSession[], employeeNames: string[] 
     ...s,
     employeeId: nameSet.has(s.name) ? s.name : undefined,
   }));
+}
+
+
+// ── v1.2（CTO 方案 ae9b5d15d·STE b 红根因修）：sessionId 三阶解析+席位注册件三写点 ──
+
+const RE_DSH_SESSION_UUID = /session-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const RE_BARE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** 席位注册件路径（~/.dsh/sessions/<seat>.json·v1.2 生成件形）。 */
+export function seatRegPath(seat: string, opts: SessionBridgeOptions = {}): string {
+  const o = { ...DEFAULT_OPTIONS, ...opts };
+  const home = o.runAsUser ? `/home/${o.runAsUser}` : process.env.HOME || '';
+  return join(home, '.dsh', 'sessions', `${seat}.json`);
+}
+
+export interface SeatRegistration {
+  name: string;
+  sessionId: string;
+  cwd: string;
+  status: string;
+  updated_at: string;
+}
+
+/** 读席位注册件（缺=null·坏=null）。 */
+export function readSeatRegistration(seat: string, opts: SessionBridgeOptions = {}): SeatRegistration | null {
+  try {
+    const fp = seatRegPath(seat, opts);
+    if (!existsSync(fp)) return null;
+    const raw = JSON.parse(readFileSync(fp, 'utf-8')) as Record<string, unknown>;
+    const sid = String(raw.sessionId ?? raw.session_id ?? '').trim();
+    if (!sid) return null;
+    return { name: String(raw.name ?? seat), sessionId: sid,
+      cwd: String(raw.cwd ?? ''), status: String(raw.status ?? ''),
+      updated_at: String(raw.updated_at ?? '') };
+  } catch {
+    return null;
+  }
+}
+
+/** v1.2 三阶解析（纯函数面·可测）：① registrySnapshot.sessionId → ② 席位注册件 session_id
+ *  （UUID 校验）→ ③ 回退席名（旧形兼容）。result.stage 标明命中阶（审计面）。 */
+export function resolveSessionId(
+  seat: string,
+  registry?: Array<{ agentId: string; sessionId: string }> | null,
+  opts: SessionBridgeOptions = {},
+): { sessionId: string; stage: 'registry' | 'seat_json' | 'seat_name'; uuid: boolean } {
+  const s = String(seat || '').trim();
+  // ① registry 快照（agentId 命中且其 sessionId 为 UUID 形）
+  for (const a of registry ?? []) {
+    if (a.agentId === s) {
+      const sid = normalizeDshSessionId(String(a.sessionId ?? ''));
+      const m = RE_DSH_SESSION_UUID.exec(sid) || RE_BARE_UUID.exec(sid.replace(/^session-/, ''));
+      if (m) return { sessionId: normalizeDshSessionId(String(sid)), stage: 'registry', uuid: true };
+    }
+  }
+  // ② 直读 <seat>.json
+  const reg = readSeatRegistration(s, opts);
+  if (reg) {
+    const sid = normalizeDshSessionId(reg.sessionId);
+    const uuid = !!(RE_DSH_SESSION_UUID.exec(sid) || RE_BARE_UUID.exec(reg.sessionId));
+    if (uuid) return { sessionId: sid, stage: 'seat_json', uuid: true };
+  }
+  // ③ 回退席名（旧形兼容·b 红面即此阶致 502——上层可据此报）
+  return { sessionId: s, stage: 'seat_name', uuid: false };
+}
+
+/** v1.2 三写点之二（daemon 兜底写）：spawn 成功后写 <seat>.json（缺即写·覆盖形）。 */
+export function writeSeatRegistration(seat: string, sessionId: string, cwd: string,
+                                      opts: SessionBridgeOptions = {}, status = 'running'): boolean {
+  try {
+    const fp = seatRegPath(seat, opts);
+    mkdirSync(join(fp, '..'), { recursive: true });
+    const doc: SeatRegistration = { name: seat, sessionId: normalizeDshSessionId(sessionId),
+      cwd, status, updated_at: new Date().toISOString() };
+    writeFileSync(fp, JSON.stringify(doc, null, 2) + String.fromCharCode(10), 'utf-8');
+    return true;
+  } catch {
+    return false;
+  }
 }

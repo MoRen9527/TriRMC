@@ -1,0 +1,59 @@
+// v1.2 白盒：resolveSessionId 三阶（registry→seat_json→seat_name）+writeSeatRegistration+seatRegPath。
+import assert from 'node:assert';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { resolveSessionId, writeSeatRegistration, readSeatRegistration, seatRegPath } from '../src/orchestration/session-bridge.js';
+
+const UUID = '12345678-1234-1234-1234-123456789abc';
+
+test('v1.2 阶①：registry 命中（UUID）=registry 阶', () => {
+  const r = resolveSessionId('r-duty-cto', [{ agentId: 'r-duty-cto', sessionId: 'session-' + UUID }]);
+  assert.equal(r.stage, 'registry');
+  assert.equal(r.uuid, true);
+  assert.ok(r.sessionId.endsWith(UUID));
+});
+
+test('v1.2 阶②：registry 缺→直读席位注册件=seat_json 阶', () => {
+  const td = mkdtempSync(join(tmpdir(), 'v12-'));
+  const old = process.env.HOME;
+  process.env.HOME = td;
+  try {
+    assert.equal(writeSeatRegistration('r-duty-ste', 'session-' + UUID, '/tmp'), true);
+    const reg = readSeatRegistration('r-duty-ste');
+    assert.equal(reg?.sessionId, 'session-' + UUID);
+    const r = resolveSessionId('r-duty-ste');
+    assert.equal(r.stage, 'seat_json');
+    assert.equal(r.uuid, true);
+  } finally {
+    process.env.HOME = old;
+    rmSync(td, { recursive: true, force: true });
+  }
+});
+
+test('v1.2 阶③：两阶缺→回退席名（b 红面旧形）', () => {
+  const td = mkdtempSync(join(tmpdir(), 'v12b-'));
+  const old = process.env.HOME;
+  process.env.HOME = td;
+  try {
+    const r = resolveSessionId('r-duty-nobody');
+    assert.equal(r.stage, 'seat_name');
+    assert.equal(r.uuid, false);
+    assert.equal(r.sessionId, 'r-duty-nobody');
+  } finally {
+    process.env.HOME = old;
+    rmSync(td, { recursive: true, force: true });
+  }
+});
+
+test('v1.2 registry 含非 UUID 值→不误判（下探阶②/③）', () => {
+  const r = resolveSessionId('r-duty-x', [{ agentId: 'r-duty-x', sessionId: 'r-duty-x' }]);
+  assert.equal(r.stage, 'seat_name');   // 席名非 UUID=不取
+});
+
+test('v1.2 seatRegPath 形：~/.dsh/sessions/<seat>.json', () => {
+  const p = seatRegPath('r-duty-rdt', { runAsUser: 'fleet' });
+  assert.ok(p.endsWith('r-duty-rdt.json'));
+  assert.ok(p.includes('.dsh'));
+});

@@ -70,7 +70,16 @@ function parseArgs(argv: string[]): IgniteArgs {
   };
 }
 
+// 【sg 拒跑闸 2026-12-06·CEO 令/BOD n105·CTO 面】fade-001 产线=河源（preflight hostname 断言权威）；
+// sg 面起=撞断言失败且误留 run 遗留——入口显式阻断：非期望 hostname 即 exit 拒（期望可 env 覆盖）。
+const IGNITE_EXPECTED_HOST = process.env.TRIRMC_IGNITE_HOST || 'iZf8ziw57ydktu77fsld9yZ'; // 河源
+
 async function main(): Promise<void> {
+  const host = (await import('node:os')).hostname();
+  if (host !== IGNITE_EXPECTED_HOST) {
+    console.error(`[ignite-refused] fade-001 产线=河源（期望 hostname=${IGNITE_EXPECTED_HOST}·实得 ${host}）——sg/他机拒跑（CEO 令 2026-12-06）。`);
+    process.exit(4);
+  }
   const a = parseArgs(process.argv.slice(2));
   const checks = JSON.parse(a.checksJson) as Record<string, unknown>;
   // DP-032 R 形（CTO 裁）：跨机 marker=bare ref（主）；push 失败=本地文件兜底+告警（闸端 fail-open）

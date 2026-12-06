@@ -443,6 +443,19 @@ export function checkPendingCharterInterlock(params: {
     const _wk = resolveWeekDir(_op, _tw).week;
     if (_wk) stagingRoot = path.join(_op, _wk, 'charter-staging');
   }
+  // CTO 2026-12-06 16:27 裁：研发 mock 双免（与 cost_preauth mock_exempt 同形）——run-id devmock-
+  // 前缀/manifest.mock/FADE_MOCK=1→联锁 skip（mock run 不产真 charter·dev-stage artifact 语义）+journal
+  const _rid0 = String(params.run_id ?? '');
+  const _envMock0 = ['1', 'true', 'yes'].includes(String(process.env.FADE_MOCK ?? '').toLowerCase());
+  let _manMock0 = false;
+  try {
+    const _mf0 = path.join(String(params.runDir ?? ''), 'version-manifest.json');
+    if (existsSync(_mf0)) _manMock0 = JSON.parse(readFileSync(_mf0, 'utf8')).mock === true;
+  } catch { _manMock0 = false; }
+  if (_rid0.startsWith('devmock-') || _envMock0 || _manMock0) {
+    appendStateJournal(String(params.runDir ?? ''), { event: 'charter_mock_skipped', run_id: _rid0 });
+    return { blocked: false, code: 'charter_mock_skipped' };
+  }
   if (!stagingRoot) return { blocked: false };   // 两表面缺=零待批（放行照前）
   const pend: string[] = [];
   try {

@@ -1517,3 +1517,21 @@ test('16:26 四态对齐：checkCostPreauth expired/run_id_mismatch/cap_cny', as
   assert.equal(checkCostPreauth(td, 'r1').code, 'ok');
   rmSync(td, { recursive: true, force: true });
 });
+
+test('16:27 联锁 mock 豁免：devmock-/FADE_MOCK→skip+journal／非 mock 仍拒', async () => {
+  const { checkPendingCharterInterlock } = await import('../../src/fade001/round_runner.ts');
+  const td = mkdtempSync(path.join(tmpdir(), 'mm-'));
+  const sd = path.join(td, 'docs', 'workflow', 'operating-records', '2026-W50', 'charter-staging', 'RUN-Z');
+  mkdirSync(sd, { recursive: true });
+  writeFileSync(path.join(sd, 'charter-1.json'), JSON.stringify({ signed: 0 }), 'utf8');
+  const rd = path.join(td, 'run');
+  mkdirSync(rd, { recursive: true });
+  // ① devmock- 前缀→skip
+  const r1 = checkPendingCharterInterlock({ tmvRoot: td, toWeek: 'W50', run_id: 'devmock-123', runDir: rd });
+  assert.equal(r1.blocked, false);
+  assert.equal(r1.code, 'charter_mock_skipped');
+  assert.ok(readFileSync(path.join(rd, 'chain-journal.jsonl'), 'utf8').includes('charter_mock_skipped'));
+  // ② 非 mock 仍拒
+  assert.equal(checkPendingCharterInterlock({ tmvRoot: td, toWeek: 'W50', run_id: 'real-run', runDir: rd }).code, 'ignite_refused_pending_charter');
+  rmSync(td, { recursive: true, force: true });
+});

@@ -219,14 +219,14 @@ export interface RunnerState {
   test_no_high_streak?: number;
   /** N 落实形（CTO 21:47）：上线资格——首次转态到 prod 置 true·永久（N=8）；false/缺=N=2（测试期）。 */
   online_qualified?: boolean;
-  // P4 批准权载体（CTO 卷 be7afadff §二·CEO 决议戊）：任务书派生链的审批挂载面
-  pending_charter_ref?: string | null;     // 待批任务书引用（派生任务书生成后挂载）
+  // P4 批准权载体（CTO 卷 be7afadff §二·CEO 决议戊）：进化意见书（fade-001 侧称谓·CEO 12-06 裁；外包 IPD 入口形=需求说明书）派生链的审批挂载面
+  pending_charter_ref?: string | null;     // 待批进化意见书引用（派生生成后挂载）
   // DP-014 守卫双修（CTO 规格 2026-11-23）：pending 所属 runId（跨 run 判重锚·旧 run 残留不挡新联审）
   charter_run_id?: string | null;
   /** DP-030（CTO 急修·一纸一轮）：裁决件消费戳 `<run_id>:<round_count>` */
   ruling_consumed_ref?: string | null;
   // charter_approval 值表登记（CTO 附注 2026-11-21·防枚举漂散·照 rubric_defect 先例）：
-  //   null = 未派生（无待批任务书）· 'CEO'/'COS' = 待批态（属主名·钩子写入）
+  //   null = 未派生（无待批进化意见书）· 'CEO'/'COS' = 待批态（属主名·钩子写入）
   //   'APPROVED_CEO'/'APPROVED_COS' = 已批态（挂载 choreography 后更新·拾取面可见）
   charter_approval?: 'CEO' | 'COS' | 'APPROVED_CEO' | 'APPROVED_COS' | null;
   round_history?: Array<{ round: number; average?: number | null; flag?: FlagState | null; at?: string }> | null;
@@ -989,7 +989,7 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
         // 修9：暂存仓=本仓（TMV·当周目录——挂载步已用的同仓根参数），非 TriCompany
         const stageDir = path.join(tmvRootS, 'docs', 'workflow', 'operating-records', week, 'charter-staging', runId);
         mkdirSync(stageDir, { recursive: true });
-        // 成束：任务书 + 来源件（同束·断言写束内仓内相对路径；原件只进溯源字段〔CTO 修1〕）
+        // 成束：进化意见书（fade-001 侧称谓·CEO 12-06 裁）+ 来源件（同束·断言写束内仓内相对路径；原件只进溯源字段〔CTO 修1〕）
         const srcDir = path.join(stageDir, 'sources');
         mkdirSync(srcDir, { recursive: true });
         const stageFile = path.join(stageDir, `charter-${io.nowIso().replace(/[-:.]/g, '')}.json`);
@@ -1024,9 +1024,11 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
     }
     // CAO 批门规范 v1.1（TC@1bc7098 §三B）+ caoApprovalGate（消费处语义·复核修1）：
     // 两层拒形=「不置 pending+留痕」（未签件保留=待签·**不 rm**——rm 会让暂存件/待签件消失）。
+    // CTO 2026-12-06 14:30 修（charter-hook obj undefined reading 'commit'）：_caoA 可缺
+    // （cao_approval 键无）——可选链守卫（gate 面自判 undefined 拒照）
     const _anchor = verifyCharterContentAnchor(charterPath,
-      String((_caoA as Record<string, unknown>).commit ?? ''),
-      String((_caoA as Record<string, unknown>).content_sha256_16 ?? ''));
+      String(_caoA?.commit ?? ''),
+      String(_caoA?.content_sha256_16 ?? ''));
     const gateOk = _gate.ok && _anchor.state === 'ok';
     if (!gateOk) {
       console.error('[fade001:charter-hook] ' + JSON.stringify({

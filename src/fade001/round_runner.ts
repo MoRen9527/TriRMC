@@ -631,7 +631,8 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
  *  A/B = mean-of-seat-means（优先取 joint-review.seat_means·缺则由 faces 现算，聚合口径不变）；
  *  门槛：debug 态 A>90 且 B>90 = bothPass（达标轮不生成 charter）。 */
 export interface JointGrade { a: number | null; b: number | null; bothPass: boolean; }
-export const JOINT_GRADE_THRESHOLD = 90;
+// CTO 2026-12-06 10:55 裁（与 S7 状态门槛两常量分立·评分轴单源）：charter-skip 判据 90→95
+export const JOINT_GRADE_THRESHOLD = 95;
 
 export function computeJointGrade(jr: unknown): JointGrade {
   const doc = (jr ?? {}) as { seat_means?: { a?: number | null; b?: number | null }; faces?: Record<string, unknown> };

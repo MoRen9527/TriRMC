@@ -402,13 +402,25 @@ export function checkCostPreauth(runDir: string, runId: string): { ok: boolean; 
   if (!existsSync(fp)) {
     return { ok: false, code: 'cost_preauth_missing', detail: 'cost-preauth.json 缺（预发布 run 须 CFO 预授权面）' };
   }
+  let doc: Record<string, unknown>;
   try {
-    const doc = JSON.parse(readFileSync(fp, 'utf8')) as Record<string, unknown>;
-    if (!String(doc.approved_by ?? '').trim()) {
-      return { ok: false, code: 'cost_preauth_missing', detail: '预授权面 approved_by 缺' };
-    }
-  } catch (e) {
+    doc = JSON.parse(readFileSync(fp, 'utf8')) as Record<string, unknown>;
+  } catch {
     return { ok: false, code: 'cost_preauth_missing', detail: '预授权件不可解析' };
+  }
+  if (!String(doc.approved_by ?? '').trim()) {
+    return { ok: false, code: 'cost_preauth_missing', detail: '预授权面 approved_by 缺' };
+  }
+  // CTO 2026-12-06 16:26 对齐（CFO 件形 3f386717e）：四态 missing/expired/run_id_mismatch/cap_exceeded·金额统一 cap_cny
+  const exp = String(doc.expires_at ?? '').trim();
+  if (exp) {
+    const t = Date.parse(exp);
+    if (Number.isNaN(t)) return { ok: false, code: 'cost_preauth_missing', detail: `expires_at 坏形: ${exp}` };
+    if (t < Date.now()) return { ok: false, code: 'cost_preauth_expired', detail: `预授权已过期（${exp}）` };
+  }
+  const prid = String(doc.run_id ?? '').trim();
+  if (prid && rid.trim() && prid !== rid.trim()) {
+    return { ok: false, code: 'cost_preauth_run_id_mismatch', detail: `预授权 run_id=${prid} ≠ ${rid}` };
   }
   return { ok: true, code: 'ok' };
 }

@@ -1505,3 +1505,15 @@ test('16:24 作废件 skip：INVALIDATED 标记→skip+journal／无标记仍拒
   assert.ok(readFileSync(jp, 'utf8').includes('charter_invalidated_skipped'));
   rmSync(td, { recursive: true, force: true });
 });
+
+test('16:26 四态对齐：checkCostPreauth expired/run_id_mismatch/cap_cny', async () => {
+  const { checkCostPreauth } = await import('../../src/fade001/round_runner.ts');
+  const td = mkdtempSync(path.join(tmpdir(), 'cp4-'));
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', expires_at: '2020-01-01T00:00:00Z' }), 'utf8');
+  assert.equal(checkCostPreauth(td, 'r1').code, 'cost_preauth_expired');
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', run_id: 'other' }), 'utf8');
+  assert.equal(checkCostPreauth(td, 'r1').code, 'cost_preauth_run_id_mismatch');
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', cap_cny: 10 }), 'utf8');
+  assert.equal(checkCostPreauth(td, 'r1').code, 'ok');
+  rmSync(td, { recursive: true, force: true });
+});

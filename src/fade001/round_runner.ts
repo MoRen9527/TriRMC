@@ -440,6 +440,16 @@ export function checkPendingCharterInterlock(params: {
       try { names = readdirSync(rd2); } catch { continue; }
       for (const fn2 of names) {
         if (!/^charter-.*\.json$/.test(fn2)) continue;
+        // CTO 2026-12-06 16:24 裁（保留扫描面·skip 判据）：同目录 INVALIDATED-dev-stage-artifact.md（or
+        // INVALIDATED-*.md 无效标记面）存在→该件作废 skip（非有效 pending·journal 留痕不静默）；无标记→仍拒
+        let _invalidated = false;
+        try {
+          _invalidated = names.some((n2) => /^INVALIDATED-.*\.md$/.test(n2));
+        } catch { _invalidated = false; }
+        if (_invalidated) {
+          appendStateJournal(runDir, { event: 'charter_invalidated_skipped', file: fn2, rid });
+          continue;
+        }
         const fp = path.join(rd2, fn2);
         try {
           const doc = JSON.parse(readFileSync(fp, 'utf8')) as Record<string, unknown>;

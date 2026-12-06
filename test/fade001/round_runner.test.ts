@@ -1485,3 +1485,23 @@ test('15:3x 版本分层 C 面：checkCostPreauth 三态（缺拒/mock 免/有�
   assert.equal(checkCostPreauth(td, 'run-1').code, 'ok');
   rmSync(td, { recursive: true, force: true });
 });
+
+test('16:24 作废件 skip：INVALIDATED 标记→skip+journal／无标记仍拒', async () => {
+  const { checkPendingCharterInterlock } = await import('../../src/fade001/round_runner.ts');
+  const td = mkdtempSync(path.join(tmpdir(), 'inv-'));
+  const sd = path.join(td, 'docs', 'workflow', 'operating-records', '2026-W50', 'charter-staging', 'RUN-Y');
+  mkdirSync(sd, { recursive: true });
+  writeFileSync(path.join(sd, 'charter-1.json'), JSON.stringify({ signed: 0 }), 'utf8');
+  // ① 无标记仍拒
+  assert.equal(checkPendingCharterInterlock({ tmvRoot: td, toWeek: 'W50' }).code, 'ignite_refused_pending_charter');
+  // ② INVALIDATED 标记→skip（放行）+journal 留痕
+  writeFileSync(path.join(sd, 'INVALIDATED-dev-stage-artifact.md'), 'void', 'utf8');
+  const rd = path.join(td, 'run');
+  mkdirSync(rd, { recursive: true });
+  const r2 = checkPendingCharterInterlock({ tmvRoot: td, toWeek: 'W50', runDir: rd });
+  assert.equal(r2.blocked, false);
+  const jp = path.join(rd, 'chain-journal.jsonl');
+  assert.ok(existsSync(jp));
+  assert.ok(readFileSync(jp, 'utf8').includes('charter_invalidated_skipped'));
+  rmSync(td, { recursive: true, force: true });
+});

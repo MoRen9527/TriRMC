@@ -249,7 +249,7 @@ export async function listAgents(opts: SessionBridgeOptions = {}): Promise<Agent
         const name = String(raw.name ?? raw.seat ?? basename(f, '.json'));
         sessions.push({
           agentId: name,
-          sessionId: String(raw.sessionId ?? raw.id ?? name),
+          sessionId: String(raw.sessionId ?? raw.session_id ?? raw.id ?? name),   // v1.2: 扁平件 session_id 下划线键
           name,
           cwd: String(raw.cwd ?? ''),
           status: String(raw.status ?? ''),

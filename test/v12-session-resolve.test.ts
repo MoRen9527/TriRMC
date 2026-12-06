@@ -90,3 +90,17 @@ test('v1.3 seatWorkspacePath：两形探真·缺=null', () => {
     rmSync(td, { recursive: true, force: true });
   }
 });
+
+// v1.4b（CTO 10:45 裁·条件级）：runuser 仅「当前非目标用户且 root」才加
+import { buildArgs } from '../src/orchestration/session-bridge.js';
+
+test('v1.4b 非 root（fleet daemon 语态）→直接跑·不加 runuser', () => {
+  const r = buildArgs('dsh', ['--profile', 'headless', 't'], { runAsUser: 'fleet' } as never);
+  assert.equal(r.bin, 'dsh');
+  assert.ok(!r.args.includes('runuser'));
+});
+
+test('v1.4b runAsUser 缺→直接跑（旧形兼容）', () => {
+  const r = buildArgs('dsh', ['--profile', 'headless', 't'], {} as never);
+  assert.equal(r.bin, 'dsh');
+});

@@ -167,10 +167,15 @@ export function buildArgs(
   cmdArgs: string[],
   opts: SessionBridgeOptions & typeof DEFAULT_OPTIONS,
 ): { bin: string; args: string[] } {
-  if (opts.runAsUser) {
+  // v1.4b（CTO 10:45 裁·条件级）：仅「当前非目标用户 且 当前=root」才加 runuser 前缀——
+  // daemon 已 fleet（USER=fleet）→直接跑（不加 runuser·runAsUser 仍 fleet 语义）。
+  const _uid = typeof (process as unknown as { getuid?: () => number }).getuid === "function" ? (process as unknown as { getuid: () => number }).getuid() : null;
+  const _curUser = String(process.env.USER ?? process.env.USERNAME ?? "");
+  const needRunuser = !!opts.runAsUser && _uid === 0 && _curUser !== opts.runAsUser;
+  if (needRunuser) {
     return {
-      bin: 'runuser',
-      args: ['-u', opts.runAsUser, '--', dshBin, ...cmdArgs],
+      bin: "runuser",
+      args: ["-u", opts.runAsUser as string, "--", dshBin, ...cmdArgs],
     };
   }
   return { bin: dshBin, args: cmdArgs };

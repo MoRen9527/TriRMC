@@ -743,18 +743,18 @@ function tcRec(_root: string): string {
 
 
 
-test('DP-021 grade 单源：computeJointGrade 门槛 A>90 && B>90（边界 90=不达）', () => {
-  const pass = computeJointGrade({ seat_means: { a: 91, b: 92 } });
-  assert.deepEqual(pass, { a: 91, b: 92, bothPass: true });
-  const boundary = computeJointGrade({ seat_means: { a: 90, b: 95 } });
+test('DP-021 grade 单源：computeJointGrade 门槛 A>95 && B>95（CTO 12-06 裁·边界 95=不达）', () => {
+  const pass = computeJointGrade({ seat_means: { a: 96, b: 97 } });
+  assert.deepEqual(pass, { a: 96, b: 97, bothPass: true });
+  const boundary = computeJointGrade({ seat_means: { a: 95, b: 96 } });
   assert.equal(boundary.bothPass, false);
   const fromFaces = computeJointGrade({ faces: {
     s1: { dimensions: [{ object: 'a', score: 95 }, { object: 'b', score: 96 }] },
-    s2: { dimensions: [{ object: 'a', score: 97 }, { object: 'b', score: 94 }] },
+    s2: { dimensions: [{ object: 'a', score: 97 }, { object: 'b', score: 96 }] },   // CTO 12-06 门槛 95：b 均值 96
   } });
   assert.equal(fromFaces.bothPass, true);
   assert.equal(fromFaces.a, 96);
-  assert.equal(fromFaces.b, 95);
+  assert.equal(fromFaces.b, 96);
 });
 
 
@@ -767,7 +767,7 @@ test('v8 item13：hook 传 --review-mode（prod→lite/debug→full）+ consumpt
   const pyStub = [
     'import json, sys, os',
     `open(r"${argvFile}", "w").write(" ".join(sys.argv))`,
-    `open(r"${path.join(rd, 'joint-review.json')}", "w").write(json.dumps({"seat_means": {"a": 95.0, "b": 96.0}, "review_mode": "lite", "opinions_total": 4}))`,
+    `open(r"${path.join(rd, 'joint-review.json')}", "w").write(json.dumps({"seat_means": {"a": 96.0, "b": 96.0}   , "review_mode": "lite", "opinions_total": 4}))`,
     'sys.exit(0)',
     '',
   ].join(String.fromCharCode(10));
@@ -805,7 +805,7 @@ test('DP-021 达标轮：charter skip 留痕（charter-skip.json·pending 零写
   // stub 联审脚本：rc=0 且写 joint-review.json（both pass）
   const pyStub = [
     'import json, sys, os',
-    `open(r"${path.join(rd, 'joint-review.json')}", "w").write(json.dumps({"seat_means": {"a": 95.0, "b": 96.0}}))`,
+    `open(r"${path.join(rd, 'joint-review.json')}", "w").write(json.dumps({"seat_means": {"a": 96.0, "b": 96.0}   }))`,
     'sys.exit(0)',
     '',
   ].join(String.fromCharCode(10));

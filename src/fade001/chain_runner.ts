@@ -252,12 +252,21 @@ export function makeChainRunner(paths: ChainRunnerPaths): ChainRunner & { stages
     if (!runDir) return { ok: false, run_dir: '', aggregate: {}, err: 'params.runDir 缺——链驱动零起跑 fail-closed' };
     mkdirSync(runDir, { recursive: true });
     // T2b：chain journal 起笔 + D-91 禁推 marker 卷面痕（absent/running/stale 三态记录）
-    let _d91: Record<string, unknown> = { state: 'unknown' };
+    let _d91: Record<string, unknown> = { state: 'not_configured' };   // cto-14：env 未设=显式态（非 unknown 静默）
     try {
       const _bare = process.env.TRICO_BARE_REPO ?? process.env.FADE_BARE_REPO;
       if (_bare) _d91 = { state: chainRefInfo(_bare).state };
     } catch { _d91 = { state: 'check-failed' }; }
-    appendChainJournal(runDir, { event: 'chain_start', run_id: p.run_id, resume_stage: resumeStage, d91_marker: _d91 });
+    // cto-11（CTO 09:34 转派·dp020）：**双形声明**——两处十段段序不一致实锚（TS: preflight/qualify/
+    // plan_scope/dce/verify/score/score_skill/close_skill/close/notify_done；Py: 同前八段但 score_cli/
+    // score_rubric 分列、无 notify_done、plan 名 plan）→active=TS 生产形·fallback=Python 旧形·
+    // 差异清单具名于 docs/registry/stage-dual-form.json（cto-1 单一真源以声明件为锚）。
+    let _dual: Record<string, unknown> = { active_form: 'ts', fallback_form: 'python', diffs_count: 5 };
+    try {
+      const _df = JSON.parse(readFileSync(path.join(p.paths.triCompanyRoot, 'docs', 'registry', 'stage-dual-form.json'), 'utf8')) as Record<string, unknown>;
+      _dual.diffs_count = Array.isArray(_df.diffs) ? (_df.diffs as unknown[]).length : 0;
+    } catch { /* 声明件读败=留默认数（零阻断） */ }
+    appendChainJournal(runDir, { event: 'chain_start', run_id: p.run_id, resume_stage: resumeStage, d91_marker: _d91, dual_form_gate: _dual });
 
     for (let i = 0; i < STAGES.length; i++) {
       const st = STAGES[i];
@@ -355,7 +364,7 @@ export function makeChainRunner(paths: ChainRunnerPaths): ChainRunner & { stages
 
     const proj = projectVerdict(runDir);
     // CPO12（B2）：收口写 D-91 marker 态与裁决回执（chain_end 携带）
-    let _endD91: Record<string, unknown> = { state: 'unknown' };
+    let _endD91: Record<string, unknown> = { state: 'not_configured' };   // cto-14：同（显式三态）
     try {
       const _bare2 = process.env.TRICO_BARE_REPO ?? process.env.FADE_BARE_REPO;
       if (_bare2) _endD91 = { state: chainRefInfo(_bare2).state };

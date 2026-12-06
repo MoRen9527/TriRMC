@@ -1024,9 +1024,11 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
     }
     // CAO 批门规范 v1.1（TC@1bc7098 §三B）+ caoApprovalGate（消费处语义·复核修1）：
     // 两层拒形=「不置 pending+留痕」（未签件保留=待签·**不 rm**——rm 会让暂存件/待签件消失）。
+    // CTO 2026-12-06 14:30 修（charter-hook obj undefined reading 'commit'）：_caoA 可缺
+    // （cao_approval 键无）——可选链守卫（gate 面自判 undefined 拒照）
     const _anchor = verifyCharterContentAnchor(charterPath,
-      String((_caoA as Record<string, unknown>).commit ?? ''),
-      String((_caoA as Record<string, unknown>).content_sha256_16 ?? ''));
+      String(_caoA?.commit ?? ''),
+      String(_caoA?.content_sha256_16 ?? ''));
     const gateOk = _gate.ok && _anchor.state === 'ok';
     if (!gateOk) {
       console.error('[fade001:charter-hook] ' + JSON.stringify({

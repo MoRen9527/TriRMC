@@ -1535,3 +1535,17 @@ test('16:27 联锁 mock 豁免：devmock-/FADE_MOCK→skip+journal／非 mock �
   assert.equal(checkPendingCharterInterlock({ tmvRoot: td, toWeek: 'W50', run_id: 'real-run', runDir: rd }).code, 'ignite_refused_pending_charter');
   rmSync(td, { recursive: true, force: true });
 });
+
+test('17:14 mock 产物隔离：mock:true 水印件 skip 联锁', async () => {
+  const { checkPendingCharterInterlock } = await import('../../src/fade001/round_runner.ts');
+  const td = mkdtempSync(path.join(tmpdir(), 'mw-'));
+  const sd = path.join(td, 'docs', 'workflow', 'operating-records', '2026-W50', 'charter-staging', 'RUN-M');
+  mkdirSync(sd, { recursive: true });
+  writeFileSync(path.join(sd, 'charter-m1.json'), JSON.stringify({ signed: 0, mock: true }), 'utf8');
+  // mock 水印件→skip（放行）
+  assert.equal(checkPendingCharterInterlock({ tmvRoot: td, toWeek: 'W50' }).blocked, false);
+  // 真件（无 mock 水印）→仍拒
+  writeFileSync(path.join(sd, 'charter-r1.json'), JSON.stringify({ signed: 0 }), 'utf8');
+  assert.equal(checkPendingCharterInterlock({ tmvRoot: td, toWeek: 'W50' }).code, 'ignite_refused_pending_charter');
+  rmSync(td, { recursive: true, force: true });
+});

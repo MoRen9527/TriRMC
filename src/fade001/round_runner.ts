@@ -478,6 +478,8 @@ export function checkPendingCharterInterlock(params: {
         const fp = path.join(rd2, fn2);
         try {
           const doc = JSON.parse(readFileSync(fp, 'utf8')) as Record<string, unknown>;
+          // CTO 2026-12-06 17:14 裁（mock 产物隔离·双保险）：mock:true 水印件 skip（不触联锁）
+          if (doc.mock === true) continue;
           const sv = doc.signed;
           const isSigned = !(sv === undefined || sv === null || sv === 0 || sv === '0'
             || sv === false || sv === '');
@@ -1123,7 +1125,9 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
         appendStateJournal(String(params.runDir ?? ''), { event: 'week_format_invalid', where: 'charter-staging', got: String(params.toWeek ?? '') });
       } else if (tmvRootS) {
         // 修9：暂存仓=本仓（TMV·当周目录——挂载步已用的同仓根参数），非 TriCompany
-        const stageDir = path.join(tmvRootS, 'docs', 'workflow', 'operating-records', week, 'charter-staging', runId);
+        // CTO 2026-12-06 17:14 裁（mock 产物隔离）：mock run 成束落 mock-charter-staging/（mock 命名空间·不混真面）
+        const _stgName = (['1', 'true', 'yes'].includes(String(process.env.FADE_MOCK ?? '').toLowerCase()) || String(params.run_id ?? '').startsWith('devmock-')) ? 'mock-charter-staging' : 'charter-staging';
+        const stageDir = path.join(tmvRootS, 'docs', 'workflow', 'operating-records', week, _stgName, runId);
         mkdirSync(stageDir, { recursive: true });
         // 成束：进化意见书（fade-001 侧称谓·CEO 12-06 裁）+ 来源件（同束·断言写束内仓内相对路径；原件只进溯源字段〔CTO 修1〕）
         const srcDir = path.join(stageDir, 'sources');

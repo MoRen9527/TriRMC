@@ -20,7 +20,7 @@
 // D-47 nowIso=进程内现查原值（件内零推算）。
 
 import { makeChainRunner } from '../src/fade001/chain_runner.js';
-import { probeActivationGate, runLoop } from '../src/fade001/round_runner.js';
+import { probeActivationGate, runLoop, interlockExitCode } from '../src/fade001/round_runner.js';
 import type { RoundRunnerIo } from '../src/fade001/round_runner.js';
 // DP-20261123-032（D-91 链跑期禁推）：链跑态 marker——启动写/退出删/闸端 stale>2h 保护
 import { writeChainMarker, clearChainMarker, writeChainMarkerRef, clearChainMarkerRef } from '../src/fade001/chain_marker.js';
@@ -66,6 +66,9 @@ function parseArgs(argv: string[]): IgniteArgs {
     queueRoot: req('queue-root'),
     checksJson: req('checks-json'),
     pythonBin: m.get('python-bin'),
+    // CTO 2026-12-06 14:50/15:01 治三件：--re-verify 只读复验形 + --fix-ref 修件锚（无锚=拒）
+    reVerify: m.has('re-verify'),
+    fixRef: m.get('fix-ref') ?? '',
   };
 }
 
@@ -91,6 +94,7 @@ async function main(): Promise<void> {
       run_id: a.runId,
       runDir: a.runDir, runId: a.runId, fromWeek: a.fromWeek, toWeek: a.toWeek,
       startDate: a.startDate, tmvRoot: a.tmvRoot, queueRoot: a.queueRoot, round: 0,   // DP-038/T4：flag 门读面
+      re_verify: a.reVerify === true, fix_ref: a.fixRef || undefined,   // 治三件：联锁面参
     },
     checks,
   });
@@ -103,6 +107,9 @@ async function main(): Promise<void> {
     final_state: outcome.final_state,
     stages_run: chain.stagesRun,
   }, null, 2) + '\n');
+  // CTO 2026-12-06 15:01 修（负例自测：拒读打印 ✓ 但 exit=0 期望 4）：ignite 拒绝分支显式 exit 4
+  const _ec = interlockExitCode(outcome.exit);
+  if (_ec !== 0) process.exitCode = _ec;
   } finally {
     clearChainMarkerRef(a.triCompanyRoot);   // R 形撤哨（ref 删）
     clearChainMarker();                      // 兜底文件撤哨（pid 归属比对防误删他链）

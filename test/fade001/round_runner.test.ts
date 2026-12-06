@@ -1467,3 +1467,11 @@ test('14:55 治三件：联锁判据位=TMV 面（待批未签拒/re-verify 无�
   assert.equal(checkPendingCharterInterlock({ ...base }).blocked, false);
   rmSync(td, { recursive: true, force: true });
 });
+
+test('15:01 exit 4 断言：interlockExitCode 两码→4·余→0', async () => {
+  const { interlockExitCode } = await import('../../src/fade001/round_runner.ts');
+  assert.equal(interlockExitCode({ kind: 'failed', detail: 'ignite_refused_pending_charter: 待批件未签 1 件' }), 4);
+  assert.equal(interlockExitCode({ kind: 'failed', detail: 're_verify_fix_ref_missing: 无锚' }), 4);
+  assert.equal(interlockExitCode({ kind: 'failed', detail: 'other failure' }), 0);
+  assert.equal(interlockExitCode(null), 0);
+});

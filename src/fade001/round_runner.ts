@@ -379,6 +379,17 @@ export interface LoopOutcome {
  * 放行→拒启动 ignite_refused_pending_charter（exit 4 映射在调用面）；--re-verify 须带 --fix-ref
  * （无锚=拒 re_verify_fix_ref_missing）。坏件=未签面保守（fail-closed）。
  */
+/** CTO 2026-12-06 15:01 修（负例自测）：联锁拒绝→exit 4 判据纯函数（ignite 面消费）——
+ *  refused 分支须显式退出码 4（拒读打印 ✓ 但 exit=0 非 fail-closed）。 */
+export function interlockExitCode(exit: LoopExitReason | null | undefined): number {
+  const d = String((exit as { detail?: string } | null)?.detail ?? '');
+  if (exit && exit.kind === 'failed'
+      && (d.startsWith('ignite_refused_pending_charter') || d.startsWith('re_verify_fix_ref_missing'))) {
+    return 4;
+  }
+  return 0;
+}
+
 export function checkPendingCharterInterlock(params: {
   runDir?: string; run_id?: string; re_verify?: boolean; fix_ref?: string; tmvRoot?: string; toWeek?: string;
 }): { blocked: boolean; code?: string; detail?: string; pending_files?: string[] } {

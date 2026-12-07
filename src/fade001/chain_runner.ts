@@ -327,10 +327,16 @@ export function makeChainRunner(paths: ChainRunnerPaths): ChainRunner & { stages
         // retry_seq=本 run journal 同段 prior fail 计数+1；retry_of=resume 链 ref（零 resume=null）；
         // failure_class=timeout/halt_pending_ruling/rc_nonzero 分级。
         const _prior = readJournal(runDir).filter((e) => e.event === 'stage_fail' && e.stage === st.name).length;
+        // CTO 修形令 2026-12-07（CHO C ④断点零声明形·锚应在事件产生时声明非终写补）：
+        // stage_fail 事件带 anchor=stage+rc+ts 三要素拼形（close_skill rc=2 案=C1 pre-write gate
+        // 正拦·CHO C ④断点声明面闭环）。
+        const _ts9 = new Date().toISOString();
         appendChainJournal(runDir, { event: 'stage_fail', stage: st.name, rc: r.status,
           retry_seq: _prior + 1,
           retry_of: (resumeStage !== null ? `resume-stage-${resumeStage}` : null),
-          failure_class: failureClassOf(st.name, r.status, r.error) });
+          failure_class: failureClassOf(st.name, r.status, r.error),
+          anchor: `${st.name}#rc${r.status}@${_ts9}`,
+          ts: _ts9 });
         // dce rc=3=halt_pending_ruling 候裁态（dce_steps.py 承录形）——投影关键词入 err·裁决面可判读
         const kind = st.name === 'dce' && r.status === 3 ? 'halt_pending_ruling（候 COS 裁决）' : '';
         // stdout 尾投影（CTO 裁点 a 形 19921b1e8·第六发 preflight 检查红读数丢面修笔捆排

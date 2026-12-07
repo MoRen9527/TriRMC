@@ -373,6 +373,82 @@ export interface LoopOutcome {
  * 状态机四支（225 款二）：debug=体内候裁决／test=直进／EXIT≥95=break+flag→prod／8 轮 FUSE=break 熔断。
  * prod 不入本循环（点火面拦截→单轮直走形·调用面守）。
  */
+// ── DP-第二轮 C5 门族（任务书 v1.4 C5 行·kickoff 2026-12-07·可测形模块级抽函数）──
+
+/** C5②（run_state 单源·manifest/close/notify 三账同源）：权威=close.json#run_state（TC 权威
+ *  判定·七席门族）；manifest（close_cli 落）与 notify_done.json（notify 段·缺席=skipped 合法形）
+ *  须同值（close 侧 'succeeded'=manifest 侧 'ok' 同语义归一）；divergent=拒因具名。零 throw。 */
+export function runStateTriSource(runDir: string): {
+  ok: boolean; close: string | null; manifest: string | null; notify: string | null; reason?: string;
+} {
+  const readRs = (f: string): string | null => {
+    try {
+      const d = JSON.parse(readFileSync(path.join(runDir, f), 'utf8')) as Record<string, unknown>;
+      const v = d.run_state;
+      return v === undefined || v === null ? null : String(v);
+    } catch { return null; }
+  };
+  try {
+    const norm = (v: string | null): string | null => (v === 'succeeded' ? 'ok' : v);
+    const close = norm(readRs('close.json'));
+    const manifest = norm(readRs('manifest.json'));
+    const notify = norm(readRs('notify_done.json'));
+    const cmp = [manifest, notify].filter((v) => v !== null);
+    if (close !== null && cmp.length > 0 && cmp.some((v) => v !== close)) {
+      return { ok: false, close, manifest, notify,
+        reason: `run_state_tri_source_divergent: close=${close} manifest=${manifest} notify=${notify}（C5② 单源拒）` };
+    }
+    if (close === null && (manifest !== null || notify !== null)) {
+      return { ok: false, close, manifest, notify,
+        reason: 'run_state_tri_source_divergent: 权威卷 close.json 缺而后续账在（C5② 单源拒）' };
+    }
+    return { ok: true, close, manifest, notify };
+  } catch (e) {
+    return { ok: false, close: null, manifest: null, notify: null,
+      reason: `tri-source read error: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/** C5③（P9 retry 字段面·loop 侧）：轮失败分级（拒因具名·err 尾判·零 throw）。 */
+export function classifyRoundFailure(run: { err?: string; failed_stage?: string }): string {
+  const e = String(run.err ?? '');
+  if (run.failed_stage) return 'stage_fail';
+  if (/partial/.test(e)) return 'run_state_partial';
+  if (/门拒|gate/i.test(e)) return 'gate_fail';
+  if (/rc=3|halt_pending/.test(e)) return 'halt_pending_ruling';
+  if (/timeout|ETIMEDOUT/i.test(e)) return 'timeout';
+  return 'stage_fail';
+}
+
+/** C5⑥（rc.2 前置⑧·runner-state 归零）：防 r12 遗留假熔断——归零域=熔断/续跑/连败/
+ *  施工回退/进化计数/pending 转态/消费戳 ref；round_count=统计域**永不重置**（A 件）；
+ *  pending_charter_ref/charter_run_id 跨归零保留（候裁件保全·C5① 分判面）。flag_state 照
+ *  flag.json 真源重读。journal runner_state_reset 留痕（runDir 载时）。 */
+export function resetRunnerState(io: RoundRunnerIo, st: RunnerState, reason: string, runDir?: string): RunnerState {
+  const zeroed: string[] = [];
+  const z = (k: keyof RunnerState, v: unknown): void => {
+    if (st[k] !== v) { zeroed.push(String(k)); (st as unknown as Record<string, unknown>)[k] = v; }
+  };
+  z('fuse_marker', false);
+  z('resume_stage', null);
+  z('fail_streak', 0);
+  z('test_consecutive_rounds', 0);
+  z('test_no_high_streak', 0);
+  z('evolve_attempts', 0);
+  z('build_fail_streak', 0);
+  z('build_rollback_pending', false);
+  z('build_wait_rounds', null);
+  z('pending_state_transition', null);
+  z('ruling_consumed_ref', null);
+  try { st.flag_state = readFlag(io).flag; } catch { /* flag 读败=face 留旧值（真源面零阻断） */ }
+  writeRunnerState(io, st);
+  if (runDir) {
+    appendStateJournal(runDir, { event: 'runner_state_reset', zeroed, reason,
+      round_count_kept: st.round_count });
+  }
+  return st;
+}
+
 export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; checks?: Record<string, unknown> }): Promise<LoopOutcome> {
   ensureFlagInit(io);   // DP-038/T4 ②：初始化断言（首轮显式写 debug·缺省不再承担直进面）
   const flagVol = readFlag(io);
@@ -385,6 +461,14 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
   let params = ignite.params;
   // #16（DP-009·CTO e9fb4dddc）：链层 runId 注入轮态（老 state 无此字段=宽容补写·随既有 writeRunnerState 落盘）
   st.run_id = (params.run_id as string | undefined) ?? null;
+  // DP-第二轮 C5⑥（rc.2 前置⑧·任务书 C5 行）：runner-state 归零——防 r12 遗留假熔断。
+  // params.reset_runner_state=true → 点火一次性归零（round_count 统计域永不重置·A 件；
+  // 候裁件 ref 保全）·用毕清键（零重复归零）。独立 queue-root 注入面=io.queueRoot 既有形。
+  if (params.reset_runner_state === true) {
+    try { resetRunnerState(io, st, 'rc2-前置⑧ runner-state 归零（reset_runner_state·防 r12 遗留假熔断）',
+      String(params.runDir ?? '')); } catch { /* 归零面零阻断 */ }
+    params.reset_runner_state = false;
+  }
   // A 件 ③b：点火新窗——flag≠test 清连续计数并持久化（test 窗保留续算·E2/E3 转换后已清）
   if (readFlag(io).flag !== 'test') {
     if ((st.test_consecutive_rounds ?? 0) !== 0) {
@@ -511,6 +595,13 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
     const run = await io.chainRunner.run(params, resumeStage);   // 十段链+Skill 段程序化 spawn（节 4 接装）
     if (!run.ok) {                                               // 款三纪律：段报错停 fail-closed
       st.fail_streak = (st.fail_streak ?? 0) + 1;
+      // DP-第二轮 C5③（P9 retry 字段面·loop 侧）：round_fail 事件补 retry_seq/retry_of/failure_class
+      // （retry_seq=连续失败计数·retry_of=resume 链 ref·failure_class=分级拒因具名）
+      appendStateJournal(String(params.runDir ?? ''), { event: 'round_fail',
+        run_id: String(params.run_id ?? ''), retry_seq: st.fail_streak,
+        retry_of: (resumeStage !== null ? `resume-stage-${resumeStage}` : null),
+        failure_class: classifyRoundFailure(run),
+        failed_stage: run.failed_stage ?? null, err_tail: String(run.err ?? '').slice(-200) });
       maybeChainFailRollback(io, st, params);
       writeRunnerState(io, st);
       return { exit: { kind: 'failed', detail: `run failed: ${run.err ?? 'unknown'}` }, rounds_run: rounds, rounds_started: roundsStarted, final_state: st };
@@ -953,6 +1044,18 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
   if (!runDir) return;
   const opinionsPath = path.join(runDir, 'opinions.json');
   if (!existsSync(opinionsPath)) return;                        // 联审未产=零行为（no-op）
+  // DP-第二轮 C5①（任务书 C5 行·charter_hook 首份成束分判）：判据=**同 run_id 已有 charter 才
+  // skip**——首份照产（不受批态影响·成束入仓=前置④）；--re-verify 只 skip 第二份（重入防重复
+  // 成束——approved 绕过幂等守卫的重入形=本门拦）。charter-skip.json 非任务书零计。
+  try {
+    const _existing = readdirSync(runDir)
+      .filter((f) => f.startsWith('charter-') && f.endsWith('.json') && f !== 'charter-skip.json');
+    if (_existing.length > 0) {
+      appendStateJournal(runDir, { event: 'charter_skip_second', run_id: String(params.run_id ?? ''),
+        existing: _existing.length, note: '同 run_id 已有 charter（C5① 首份成束分判·第二份 skip）' });
+      return;
+    }
+  } catch { /* 目录读败=照产链（留痕零阻断） */ }
   // DP-014 守卫双修同判形：approved 不挡·pending 属本 run 才短路
   const _ap = st.charter_approval === 'APPROVED_CEO' || st.charter_approval === 'APPROVED_COS';
   if (!_ap && st.pending_charter_ref && st.charter_run_id === params.run_id) return;   // 幂等：本 run 已挂待批不重复
@@ -1168,6 +1271,12 @@ export async function mountAndDispatch(io: RoundRunnerIo, st: RunnerState, param
       }
     };
     walk(stagingRoot);
+    // DP-第二轮 C5④（P7 审批链面）：已签件 approval 事件落 state journal（chain-journal 同文件
+    // 同形）——审批链动作审计面补 loop 侧（chain_runner 侧 approval_chain=preflight 读数形·本件=签批落地形）。
+    if (signed.length > 0) {
+      appendStateJournal(_runDirJ, { event: 'approval_chain_signed', run_id: _runId,
+        charters: signed.map((s) => s.id).slice(0, 8), count: signed.length });
+    }
     // picked 账（pickup-state.json·Python 件同源）
     const picked = new Set<string>();
     try {

@@ -34,6 +34,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import type { ChainRunner, RoundParams, RunResult } from './round_runner.js';
+import { runStateTriSource } from './round_runner.js';
 import { chainRefInfo } from './chain_marker.js';
 
 /** 段特有参数面（白名单构造 argv 用·零瞎传） */
@@ -240,6 +241,23 @@ function appendChainJournal(runDir: string, entry: Record<string, unknown>): voi
   } catch { /* 卷面零阻断 */ }
 }
 
+/** DP-第二轮 C5/P9（retry 字段面）：journal 读面（逐行 JSON·坏行零抛）。 */
+function readJournal(runDir: string): Array<Record<string, unknown>> {
+  try {
+    return readFileSync(path.join(runDir, 'chain-journal.jsonl'), 'utf8')
+      .split('\n').filter((l) => l.trim())
+      .map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {}; } });
+  } catch { return []; }
+}
+
+/** DP-第二轮 C5/P9（failure_class 分级）：超时/dce 候裁/rc 分级（拒因具名面）。 */
+function failureClassOf(stage: string, rc: number | null, err?: Error | null): string {
+  if (err && /ETIMEDOUT|Timed out/i.test(String(err.message))) return 'timeout';
+  if (stage === 'dce' && rc === 3) return 'halt_pending_ruling';
+  if (rc !== null && rc !== 0) return 'rc_nonzero';
+  return 'unknown';
+}
+
 export function makeChainRunner(paths: ChainRunnerPaths): ChainRunner & { stagesRun: string[] } {
   const py = paths.pythonBin ?? 'python3';
   const timeoutMs = paths.stageTimeoutMs ?? 900_000;
@@ -300,21 +318,19 @@ export function makeChainRunner(paths: ChainRunnerPaths): ChainRunner & { stages
       stagesRun.push(st.name);
       if (r.status === 0) {
         appendChainJournal(runDir, { event: 'stage_ok', stage: st.name });
-        if (st.name === 'preflight') {
-          // T2b：D-88 审批链面——preflight 的 ceo_ruling 读数入卷（state/refusal）
-          try {
-            const pf = JSON.parse(readFileSync(path.join(runDir, st.output), 'utf8')) as Record<string, unknown>;
-            const cr = (pf.ceo_ruling ?? {}) as Record<string, unknown>;
-            appendChainJournal(runDir, { event: 'approval_chain', ruling_state: cr.state ?? null,
-              refusal: cr.refusal ?? null, prev_run: cr.prev_run_dir ?? null });
-          } catch { /* 读失败零阻断 */ }
-        }
       }
       if (r.error) {
         return { ok: false, run_dir: runDir, aggregate: {}, err: `段 ${i + 1}(${st.name}) 进程错：${r.error.message.slice(0, ERR_TAIL)}` };
       }
       if (r.status !== 0) {
-        appendChainJournal(runDir, { event: 'stage_fail', stage: st.name, rc: r.status });
+        // DP-第二轮 C5/P9：stage_fail 事件补 retry_seq/retry_of/failure_class（断言面·拒因具名）——
+        // retry_seq=本 run journal 同段 prior fail 计数+1；retry_of=resume 链 ref（零 resume=null）；
+        // failure_class=timeout/halt_pending_ruling/rc_nonzero 分级。
+        const _prior = readJournal(runDir).filter((e) => e.event === 'stage_fail' && e.stage === st.name).length;
+        appendChainJournal(runDir, { event: 'stage_fail', stage: st.name, rc: r.status,
+          retry_seq: _prior + 1,
+          retry_of: (resumeStage !== null ? `resume-stage-${resumeStage}` : null),
+          failure_class: failureClassOf(st.name, r.status, r.error) });
         // dce rc=3=halt_pending_ruling 候裁态（dce_steps.py 承录形）——投影关键词入 err·裁决面可判读
         const kind = st.name === 'dce' && r.status === 3 ? 'halt_pending_ruling（候 COS 裁决）' : '';
         // stdout 尾投影（CTO 裁点 a 形 19921b1e8·第六发 preflight 检查红读数丢面修笔捆排
@@ -330,6 +346,17 @@ export function makeChainRunner(paths: ChainRunnerPaths): ChainRunner & { stages
       if (st.redirect) {
         // stdout JSON 重定向族（preflight/qualify·CLI 头注承录形）——本件落卷
         writeFileSync(path.join(runDir, st.output), (r.stdout ?? '') , 'utf8');
+        if (st.name === 'preflight') {
+          // T2b：D-88 审批链面——preflight 的 ceo_ruling 读数入卷（state/refusal）
+          // DP-第二轮 C5④ 修（P7 断言落空实锚）：原读点在 redirect 写**前**=preflight.json 未落
+          // =approval_chain 事件恒缺——移至落卷后（真缺陷修·白盒捕获）。
+          try {
+            const pf = JSON.parse(readFileSync(path.join(runDir, st.output), 'utf8')) as Record<string, unknown>;
+            const cr = (pf.ceo_ruling ?? {}) as Record<string, unknown>;
+            appendChainJournal(runDir, { event: 'approval_chain', ruling_state: cr.state ?? null,
+              refusal: cr.refusal ?? null, prev_run: cr.prev_run_dir ?? null });
+          } catch { /* 读失败零阻断 */ }
+        }
       }
       // v8 item4（CEO 批）：close 后读 run_state——partial（七席未齐）→ 不发 notify_done（止链）
       if (st.name === 'close_skill') {   // v8 item4：close.json 属 close_skill 段产物
@@ -350,7 +377,9 @@ export function makeChainRunner(paths: ChainRunnerPaths): ChainRunner & { stages
       if (chainGateStrict()) {
         const g = gateStageResult(st, runDir);
         if (!g.ok) {
-          appendChainJournal(runDir, { event: 'gate_fail', stage: st.name, detail: g.detail });
+          appendChainJournal(runDir, { event: 'gate_fail', stage: st.name, detail: g.detail,
+            failure_class: 'gate_fail',   // DP-第二轮 C5/P9：failure_class 具名
+            retry_of: (resumeStage !== null ? `resume-stage-${resumeStage}` : null) });
           return {
             ok: false,
             run_dir: runDir,
@@ -384,9 +413,32 @@ export function makeChainRunner(paths: ChainRunnerPaths): ChainRunner & { stages
     } catch { /* 读败=未见 */ }
     const _bridgeSig2 = { advance_in: true, dispatch_out: true, fade10_running: true,
       receipt_in: proj.ok, advance2_out: proj.ok && _apSeen2 };
+    // DP-第二轮 C5② run_state 单源（manifest/close/notify 三账同源判）+C10① chain_end 补
+    // retry/failure_class（与 C5 run_state 同源载出·拒因具名）。
+    const _tri = runStateTriSource(runDir);
+    const _failsC = readJournal(runDir).filter((e) => e.event === 'stage_fail' || e.event === 'gate_fail');
+    const _lastFail = _failsC.length ? _failsC[_failsC.length - 1] : undefined;
     appendChainJournal(runDir, { event: 'chain_end', ok: proj.ok, failed_stage: null,
       d91_marker: _endD91, ruling_receipt: _rulingReceipt,
-      approval_chain_seen: _apSeen2, ipd_bridge_signal: _bridgeSig2 });
+      approval_chain_seen: _apSeen2, ipd_bridge_signal: _bridgeSig2,
+      run_state_tri_source: _tri,
+      retry_seq: (_lastFail ? Number(_lastFail.retry_seq ?? 1) : (proj.ok ? 0 : 1)),
+      retry_of: (_lastFail ? (_lastFail.retry_of ?? null) : null),
+      failure_class: (proj.ok ? null : String(_lastFail?.failure_class ?? 'chain_failed')) });
+    // DP-第二轮 C10②：ipd_bridge_signal 入 IPD 派发面（接驳 v0.2 消费卷·run_dir/ipd-bridge-signal.json
+    // ——信号对象既有形升派发卷·IPD 侧按卷消费·落卷败零阻断 journal 承）。
+    try {
+      writeFileSync(path.join(runDir, 'ipd-bridge-signal.json'), JSON.stringify({
+        run_id: p.run_id, ts: new Date().toISOString(), ok: proj.ok,
+        verdict: proj.verdict ?? null, approval_chain_seen: _apSeen2,
+        run_state_tri_source: _tri,
+        bridge: _bridgeSig2,
+        retry_seq: (_lastFail ? Number(_lastFail.retry_seq ?? 1) : (proj.ok ? 0 : 1)),
+        retry_of: (_lastFail ? (_lastFail.retry_of ?? null) : null),
+        failure_class: (proj.ok ? null : String(_lastFail?.failure_class ?? 'chain_failed')),
+        contract: 'ipd-bridge-signal v0.2（C10②派发面·消费=IPD 侧）',
+      }, null, 2) + String.fromCharCode(10), 'utf8');
+    } catch { /* 派发卷零阻断 */ }
     return {
       ok: proj.ok,
       run_dir: runDir,

@@ -1464,3 +1464,115 @@ test('12-06 修：resolveWeekDir 短形推（staging/mount 共用面）', async 
   assert.equal(resolveWeekDir(td, 'W4').week, null);        // 形不合=invalid
   rmSync(td, { recursive: true, force: true });
 });
+
+test('14:55 治三件：联锁判据位=TMV 面（待批未签拒/re-verify 无锚拒/有锚放/已签放）', async () => {
+  const { checkPendingCharterInterlock } = await import('../../src/fade001/round_runner.ts');
+  const td = mkdtempSync(path.join(tmpdir(), 'il-'));
+  const sd = path.join(td, 'docs', 'workflow', 'operating-records', '2026-W50', 'charter-staging', 'RUN-X');
+  mkdirSync(sd, { recursive: true });
+  writeFileSync(path.join(sd, 'charter-123.json'), JSON.stringify({ signed: 0 }), 'utf8');
+  const base = { tmvRoot: td, toWeek: 'W50' };
+  const r1 = checkPendingCharterInterlock({ ...base });
+  assert.equal(r1.blocked, true);
+  assert.equal(r1.code, 'ignite_refused_pending_charter');
+  assert.ok((r1.pending_files ?? []).length >= 1);
+  const r2 = checkPendingCharterInterlock({ ...base, re_verify: true });
+  assert.equal(r2.blocked, true);
+  assert.equal(r2.code, 're_verify_fix_ref_missing');
+  assert.equal(checkPendingCharterInterlock({ ...base, re_verify: true, fix_ref: 'abc1234' }).blocked, false);
+  writeFileSync(path.join(sd, 'charter-123.json'), JSON.stringify({ signed: 1 }), 'utf8');
+  assert.equal(checkPendingCharterInterlock({ ...base }).blocked, false);
+  rmSync(td, { recursive: true, force: true });
+});
+
+test('15:01 exit 4 断言：interlockExitCode 两码→4·余→0', async () => {
+  const { interlockExitCode } = await import('../../src/fade001/round_runner.ts');
+  assert.equal(interlockExitCode({ kind: 'failed', detail: 'ignite_refused_pending_charter: 待批件未签 1 件' }), 4);
+  assert.equal(interlockExitCode({ kind: 'failed', detail: 're_verify_fix_ref_missing: 无锚' }), 4);
+  assert.equal(interlockExitCode({ kind: 'failed', detail: 'other failure' }), 0);
+  assert.equal(interlockExitCode(null), 0);
+});
+
+test('15:3x 版本分层 C 面：checkCostPreauth 三态（缺拒/mock 免/有授权放）', async () => {
+  const { checkCostPreauth } = await import('../../src/fade001/round_runner.ts');
+  const td = mkdtempSync(path.join(tmpdir(), 'cp-'));
+  assert.equal(checkCostPreauth(td, 'run-1').code, 'cost_preauth_missing');
+  assert.equal(checkCostPreauth(td, 'devmock-9').code, 'mock_exempt');
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', cap_cny: 10 }), 'utf8');
+  assert.equal(checkCostPreauth(td, 'run-1').code, 'ok');
+  rmSync(td, { recursive: true, force: true });
+});
+
+test('16:24 作废件 skip：INVALIDATED 标记→skip+journal／无标记仍拒', async () => {
+  const { checkPendingCharterInterlock } = await import('../../src/fade001/round_runner.ts');
+  const td = mkdtempSync(path.join(tmpdir(), 'inv-'));
+  const sd = path.join(td, 'docs', 'workflow', 'operating-records', '2026-W50', 'charter-staging', 'RUN-Y');
+  mkdirSync(sd, { recursive: true });
+  writeFileSync(path.join(sd, 'charter-1.json'), JSON.stringify({ signed: 0 }), 'utf8');
+  // ① 无标记仍拒
+  assert.equal(checkPendingCharterInterlock({ tmvRoot: td, toWeek: 'W50' }).code, 'ignite_refused_pending_charter');
+  // ② INVALIDATED 标记→skip（放行）+journal 留痕
+  writeFileSync(path.join(sd, 'INVALIDATED-dev-stage-artifact.md'), 'void', 'utf8');
+  const rd = path.join(td, 'run');
+  mkdirSync(rd, { recursive: true });
+  const r2 = checkPendingCharterInterlock({ tmvRoot: td, toWeek: 'W50', runDir: rd });
+  assert.equal(r2.blocked, false);
+  const jp = path.join(rd, 'chain-journal.jsonl');
+  assert.ok(existsSync(jp));
+  assert.ok(readFileSync(jp, 'utf8').includes('charter_invalidated_skipped'));
+  rmSync(td, { recursive: true, force: true });
+});
+
+test('16:26 四态对齐：checkCostPreauth expired/run_id_mismatch/cap_cny', async () => {
+  const { checkCostPreauth } = await import('../../src/fade001/round_runner.ts');
+  const td = mkdtempSync(path.join(tmpdir(), 'cp4-'));
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', expires_at: '2020-01-01T00:00:00Z' }), 'utf8');
+  assert.equal(checkCostPreauth(td, 'r1').code, 'cost_preauth_expired');
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', run_id: 'other' }), 'utf8');
+  assert.equal(checkCostPreauth(td, 'r1').code, 'cost_preauth_run_id_mismatch');
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', cap_cny: 10 }), 'utf8');
+  assert.equal(checkCostPreauth(td, 'r1').code, 'ok');
+  rmSync(td, { recursive: true, force: true });
+});
+
+test('16:27 联锁 mock 豁免：devmock-/FADE_MOCK→skip+journal／非 mock 仍拒', async () => {
+  const { checkPendingCharterInterlock } = await import('../../src/fade001/round_runner.ts');
+  const td = mkdtempSync(path.join(tmpdir(), 'mm-'));
+  const sd = path.join(td, 'docs', 'workflow', 'operating-records', '2026-W50', 'charter-staging', 'RUN-Z');
+  mkdirSync(sd, { recursive: true });
+  writeFileSync(path.join(sd, 'charter-1.json'), JSON.stringify({ signed: 0 }), 'utf8');
+  const rd = path.join(td, 'run');
+  mkdirSync(rd, { recursive: true });
+  // ① devmock- 前缀→skip
+  const r1 = checkPendingCharterInterlock({ tmvRoot: td, toWeek: 'W50', run_id: 'devmock-123', runDir: rd });
+  assert.equal(r1.blocked, false);
+  assert.equal(r1.code, 'charter_mock_skipped');
+  assert.ok(readFileSync(path.join(rd, 'chain-journal.jsonl'), 'utf8').includes('charter_mock_skipped'));
+  // ② 非 mock 仍拒
+  assert.equal(checkPendingCharterInterlock({ tmvRoot: td, toWeek: 'W50', run_id: 'real-run', runDir: rd }).code, 'ignite_refused_pending_charter');
+  rmSync(td, { recursive: true, force: true });
+});
+
+test('17:14 mock 产物隔离：mock:true 水印件 skip 联锁', async () => {
+  const { checkPendingCharterInterlock } = await import('../../src/fade001/round_runner.ts');
+  const td = mkdtempSync(path.join(tmpdir(), 'mw-'));
+  const sd = path.join(td, 'docs', 'workflow', 'operating-records', '2026-W50', 'charter-staging', 'RUN-M');
+  mkdirSync(sd, { recursive: true });
+  writeFileSync(path.join(sd, 'charter-m1.json'), JSON.stringify({ signed: 0, mock: true }), 'utf8');
+  // mock 水印件→skip（放行）
+  assert.equal(checkPendingCharterInterlock({ tmvRoot: td, toWeek: 'W50' }).blocked, false);
+  // 真件（无 mock 水印）→仍拒
+  writeFileSync(path.join(sd, 'charter-r1.json'), JSON.stringify({ signed: 0 }), 'utf8');
+  assert.equal(checkPendingCharterInterlock({ tmvRoot: td, toWeek: 'W50' }).code, 'ignite_refused_pending_charter');
+  rmSync(td, { recursive: true, force: true });
+});
+
+test('18:09 嵌套解包：checkCostPreauth 兼容 {cost_preauth:{…}}/平铺', async () => {
+  const { checkCostPreauth } = await import('../../src/fade001/round_runner.ts');
+  const td = mkdtempSync(path.join(tmpdir(), 'nu-'));
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ cost_preauth: { approved_by: 'CFO', cap_cny: 10 } }), 'utf8');
+  assert.equal(checkCostPreauth(td, 'r1').code, 'ok');
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', cap_cny: 10 }), 'utf8');
+  assert.equal(checkCostPreauth(td, 'r1').code, 'ok');
+  rmSync(td, { recursive: true, force: true });
+});

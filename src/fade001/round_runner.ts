@@ -449,6 +449,81 @@ export function resetRunnerState(io: RoundRunnerIo, st: RunnerState, reason: str
   return st;
 }
 
+/** DP-第二轮 C6（kickoff 2026-12-07·P10 CFO 口径·点火闸实装）：cost_preauth 预授权闸——
+ *  四态（missing/expired/run_id_mismatch/cap_exceeded）+cap 三面（cap_field_mismatch 坏形/
+ *  cap_over_hard_limit >10 不可放大/cap_exceeded run 累计）+version_tier=prerelease 必填。
+ *  mock 双免（FADE_MOCK/devmock- 前缀）=研发 mock 豁免同形。TC 侧 assert_cost_preauth 同谱
+ *  （字段名统一 cap_cny·CTO 16:26 裁/CFO 21:38 认·run 累计=cost-log/mock-cost delta_cny 合计）。
+ *  版本差实锚：本函数 v12-sessionid-resolve 线有形（d76de17·四态注释但 cap 同未实装）未并
+ *  sg dev——本席照 kickoff spec 于 sg dev 铸形（并线时近同形低冲突）。零 throw。 */
+export function checkCostPreauth(runDir: string, runId: string): { ok: boolean; code?: string; detail?: string } {
+  try {
+    const rid = String(runId ?? '');
+    const mock = ['1', 'true', 'yes'].includes(String(process.env.FADE_MOCK ?? '').toLowerCase()) || rid.startsWith('devmock-');
+    if (mock) return { ok: true, code: 'mock_exempt' };
+    const fp = path.join(String(runDir ?? ''), 'cost-preauth.json');
+    if (!existsSync(fp)) {
+      return { ok: false, code: 'cost_preauth_missing', detail: 'cost-preauth.json 缺（预发布 run 须 CFO 预授权面）' };
+    }
+    let doc: Record<string, unknown>;
+    try {
+      doc = JSON.parse(readFileSync(fp, 'utf8')) as Record<string, unknown>;
+      // CTO 2026-12-06 18:09 裁（形差假拒闭环）：兼容嵌套 {cost_preauth:{…}}/平铺两形
+      const _inner = doc.cost_preauth;
+      if (_inner && typeof _inner === 'object') doc = _inner as Record<string, unknown>;
+    } catch {
+      return { ok: false, code: 'cost_preauth_missing', detail: '预授权件不可解析' };
+    }
+    if (!String(doc.approved_by ?? '').trim()) {
+      return { ok: false, code: 'cost_preauth_missing', detail: '预授权面 approved_by 缺' };
+    }
+    // C6/P10②：version_tier=prerelease 必填
+    if (String(doc.version_tier ?? '').trim() !== 'prerelease') {
+      return { ok: false, code: 'preauth_version_tier_missing',
+        detail: `version_tier=${JSON.stringify(doc.version_tier)} ≠ prerelease（P10② 必填）` };
+    }
+    // CTO 2026-12-06 16:26 对齐：expired/run_id_mismatch 两态
+    const exp = String(doc.expires_at ?? '').trim();
+    if (exp) {
+      const t = Date.parse(exp);
+      if (Number.isNaN(t)) return { ok: false, code: 'cost_preauth_missing', detail: `expires_at 坏形: ${exp}` };
+      if (t < Date.now()) return { ok: false, code: 'cost_preauth_expired', detail: `预授权已过期（${exp}）` };
+    }
+    const prid = String(doc.run_id ?? '').trim();
+    if (prid && rid.trim() && prid !== rid.trim()) {
+      return { ok: false, code: 'cost_preauth_run_id_mismatch', detail: `预授权 run_id=${prid} ≠ ${rid}` };
+    }
+    // C6/P10② cap 三面：cap_cny 坏形=cap_field_mismatch；>10=cap_over_hard_limit（clamp 不可放大）；
+    // run 累计（cost-log/mock-cost delta_cny 合计·TC writer 形三键序）>cap=cap_exceeded。
+    const capRaw: unknown = doc.cap_cny;
+    if (capRaw !== undefined && capRaw !== null && typeof capRaw !== 'number') {
+      return { ok: false, code: 'cap_field_mismatch', detail: `cap_cny=${JSON.stringify(capRaw)} 非数值（P10② cap 对齐 cap_cny）` };
+    }
+    const cap = Math.min(typeof capRaw === 'number' ? capRaw : 10, 10);   // ≤10 硬上限不可放大
+    let total = 0;
+    for (const logName of ['cost-log.jsonl', 'mock-cost.jsonl']) {
+      try {
+        const lp = path.join(String(runDir ?? ''), logName);
+        if (!existsSync(lp)) continue;
+        for (const line of readFileSync(lp, 'utf8').split('\n')) {
+          if (!line.trim()) continue;
+          try {
+            const rec = JSON.parse(line) as Record<string, unknown>;
+            const v = rec.delta_cny ?? rec.cost_cny ?? rec.cost;
+            if (typeof v === 'number') total += v;
+          } catch { /* 坏行零计 */ }
+        }
+      } catch { /* 读败零计 */ }
+    }
+    if (total > cap) {
+      return { ok: false, code: 'cost_cap_exceeded', detail: `run 累计 ${total.toFixed(4)} CNY > 上限 ${cap.toFixed(2)}（即停等批）` };
+    }
+    return { ok: true, code: 'ok' };
+  } catch (e) {
+    return { ok: false, code: 'cost_preauth_missing', detail: `checkCostPreauth 异常: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
 export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; checks?: Record<string, unknown> }): Promise<LoopOutcome> {
   ensureFlagInit(io);   // DP-038/T4 ②：初始化断言（首轮显式写 debug·缺省不再承担直进面）
   const flagVol = readFlag(io);
@@ -468,6 +543,21 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
     try { resetRunnerState(io, st, 'rc2-前置⑧ runner-state 归零（reset_runner_state·防 r12 遗留假熔断）',
       String(params.runDir ?? '')); } catch { /* 归零面零阻断 */ }
     params.reset_runner_state = false;
+  }
+  // DP-第二轮 C6（点火闸实装·P10 CFO 口径）：cost_preauth 预授权闸——**test 态（预发布）才闸**
+  // （preauth 件 version_tier=prerelease 面=预发布 run 语义·P10②；debug=研发面零闸·零新闸面破既有）；
+  // 红=拒点火 fail-closed（cap_exceeded 分支·run 累计>cap→拒·≤10 硬上限不可放大；mock 双免同形）。
+  // 回退锚 env FADE_COST_PREAUTH_GATE=0（照 chainGateStrict 回退锚先例形）。
+  if (readFlag(io).flag === 'test' && process.env.FADE_COST_PREAUTH_GATE !== '0') {
+    const _cpg = checkCostPreauth(String(ignite.params.runDir ?? ''), String(ignite.params.run_id ?? ''));
+    if (!_cpg.ok) {
+      return {
+        exit: { kind: 'failed', detail: `cost_preauth 拒点火（${_cpg.code}: ${_cpg.detail}）——C6/P10 点火闸 fail-closed` },
+        rounds_run: 0,
+        rounds_started: 0,
+        final_state: st,
+      };
+    }
   }
   // A 件 ③b：点火新窗——flag≠test 清连续计数并持久化（test 窗保留续算·E2/E3 转换后已清）
   if (readFlag(io).flag !== 'test') {

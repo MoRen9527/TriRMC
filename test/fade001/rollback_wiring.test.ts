@@ -8,6 +8,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 
+// DP-第二轮 C6 回退锚承录：本族=回退/债机械面用例（非成本纪律面）——关闸跑（同 round_runner.test 承录形）。
+process.env.FADE_COST_PREAUTH_GATE = '0';
+
 function makeGitRepo(td: string): { root: string; base: string; branch: string; buildHead: string } {
   const root = path.join(td, 'TriCompany');
   mkdirSync(root, { recursive: true });

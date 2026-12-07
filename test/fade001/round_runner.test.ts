@@ -21,6 +21,10 @@ import {
   type ActivationVerdict, type FlagVolume, type RunnerState,
 } from '../../src/fade001/round_runner.js';
 
+// DP-第二轮 C6 回退锚承录：本族=flag/轮转机械面用例（非成本纪律面）——FADE_COST_PREAUTH_GATE=0
+// 关闸跑（C6 点火闸自身=专项案族 strict 形验证·c5-c10-gates.test.ts·生产缺省=strict）。
+process.env.FADE_COST_PREAUTH_GATE = '0';
+
 const NOW = '2026-11-21T00:00:00Z';   // D-47 断言锚：nowIso 原值粘贴形
 
 // ── 测试基建（stub 白名单形·每案独立 tmp queueRoot） ────────────────────

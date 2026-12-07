@@ -323,3 +323,78 @@ describe('C5③ chain-journal 事件三字段+chain_end/C10', () => {
     assert.equal((start[0].d91_marker as Record<string, unknown>).state, 'not_configured');   // env 未设=显式态
   });
 });
+
+// ── C6 点火闸（strict 形专项案·生产缺省=strict·本文件不设关闸 env） ──────────
+import { setFlag } from '../../src/fade001/round_runner.js';
+
+describe('C6 checkCostPreauth 点火闸（strict）', () => {
+  const VALID = { approved_by: 'CFO', cap_cny: 10, version_tier: 'prerelease', run_id: 'r1' };
+
+  beforeEach(() => { delete process.env.FADE_MOCK; delete process.env.FADE_COST_PREAUTH_GATE; });
+  afterEach(() => { delete process.env.FADE_MOCK; delete process.env.FADE_COST_PREAUTH_GATE; });
+
+  function mkPreauth(doc: Record<string, unknown>): void {
+    writeFileSync(path.join(rd, 'cost-preauth.json'), JSON.stringify(doc), 'utf8');
+  }
+
+  it('负路径案：test 态零 preauth 件 → 拒点火 cost_preauth_missing', async () => {
+    const { runner } = makeRunner([{ ok: true, verdict: 'loop_exit' }]);
+    const io = makeIo(path.join(root, 'q'), runner);
+    ensureFlagInit(io);
+    setFlag(io, 'test', 'CEO令:c6a', readRunnerState(io));
+    const out = await runLoop(io, { params: { run_id: 'r1', runDir: rd } });
+    assert.equal(out.exit.kind, 'failed');
+    assert.match(String(out.exit.detail), /cost_preauth_missing/);
+    assert.match(String(out.exit.detail), /C6\/P10 点火闸/);
+  });
+
+  it('正案：test 态+有效 preauth → 闸过（chain 走起·fallback prod 边有限轮）', async () => {
+    mkPreauth(VALID);
+    const { runner } = makeRunner([{ ok: true, verdict: 'loop_exit' }]);
+    const io = makeIo(path.join(root, 'q'), runner);
+    ensureFlagInit(io);
+    setFlag(io, 'test', 'CEO令:c6b', readRunnerState(io));
+    const out = await runLoop(io, { params: { run_id: 'r1', runDir: rd } });
+    assert.equal(out.exit.kind, 'prod');
+    assert.equal(out.rounds_started, 1);
+  });
+
+  it('负路径案：run 累计 delta_cny>cap → cost_cap_exceeded 具名拒', async () => {
+    mkPreauth(VALID);
+    writeFileSync(path.join(rd, 'cost-log.jsonl'),
+      JSON.stringify({ delta_cny: 6.0 }) + '\n' + JSON.stringify({ delta_cny: 6.0 }) + '\n', 'utf8');
+    const { runner } = makeRunner([{ ok: true, verdict: 'loop_exit' }]);
+    const io = makeIo(path.join(root, 'q'), runner);
+    ensureFlagInit(io);
+    setFlag(io, 'test', 'CEO令:c6c', readRunnerState(io));
+    const out = await runLoop(io, { params: { run_id: 'r1', runDir: rd } });
+    assert.equal(out.exit.kind, 'failed');
+    assert.match(String(out.exit.detail), /cost_cap_exceeded/);
+  });
+
+  it('负路径案：cap_cny 坏形 → cap_field_mismatch；mock 双免 → 放行', async () => {
+    mkPreauth({ ...VALID, cap_cny: 'abc' });
+    const { runner } = makeRunner([{ ok: true, verdict: 'loop_exit' }]);
+    const io = makeIo(path.join(root, 'q'), runner);
+    ensureFlagInit(io);
+    setFlag(io, 'test', 'CEO令:c6d', readRunnerState(io));
+    const out = await runLoop(io, { params: { run_id: 'r1', runDir: rd } });
+    assert.equal(out.exit.kind, 'failed');
+    assert.match(String(out.exit.detail), /cap_field_mismatch/);
+    // mock 双免：FADE_MOCK=1 → 闸 exempt（零 preauth 亦放行）
+    process.env.FADE_MOCK = '1';
+    const io2 = makeIo(path.join(root, 'q2'), makeRunner([{ ok: true, verdict: 'loop_exit' }]).runner);
+    ensureFlagInit(io2);
+    setFlag(io2, 'test', 'CEO令:c6e', readRunnerState(io2));
+    const out2 = await runLoop(io2, { params: { run_id: 'r1', runDir: path.join(root, 'rd2') } });
+    assert.equal(out2.exit.kind, 'prod');
+  });
+
+  it('debug 态零闸面：零 preauth 不拒（P10 预发布面语义）', async () => {
+    const { runner } = makeRunner([{ ok: true, verdict: 'loop_exit' }]);
+    const io = makeIo(path.join(root, 'q'), runner);
+    ensureFlagInit(io);   // 首轮写 debug
+    const out = await runLoop(io, { params: { run_id: 'r1', runDir: rd } });
+    assert.equal(out.exit.kind, 'prod');
+  });
+});

@@ -1498,7 +1498,7 @@ test('15:3x 版本分层 C 面：checkCostPreauth 三态（缺拒/mock 免/有�
   const td = mkdtempSync(path.join(tmpdir(), 'cp-'));
   assert.equal(checkCostPreauth(td, 'run-1').code, 'cost_preauth_missing');
   assert.equal(checkCostPreauth(td, 'devmock-9').code, 'mock_exempt');
-  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', cap_cny: 10 }), 'utf8');
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', cap_cny: 10, version_tier: 'prerelease' }), 'utf8');   // mrg-3 随件修（CTO 裁·fixture 对齐 C6/P10② 新严形·非改实现）
   assert.equal(checkCostPreauth(td, 'run-1').code, 'ok');
   rmSync(td, { recursive: true, force: true });
 });
@@ -1526,11 +1526,11 @@ test('16:24 作废件 skip：INVALIDATED 标记→skip+journal／无标记仍拒
 test('16:26 四态对齐：checkCostPreauth expired/run_id_mismatch/cap_cny', async () => {
   const { checkCostPreauth } = await import('../../src/fade001/round_runner.ts');
   const td = mkdtempSync(path.join(tmpdir(), 'cp4-'));
-  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', expires_at: '2020-01-01T00:00:00Z' }), 'utf8');
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', expires_at: '2020-01-01T00:00:00Z', version_tier: 'prerelease' }), 'utf8');   // mrg-3 随件修
   assert.equal(checkCostPreauth(td, 'r1').code, 'cost_preauth_expired');
-  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', run_id: 'other' }), 'utf8');
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', run_id: 'other', version_tier: 'prerelease' }), 'utf8');   // mrg-3 随件修
   assert.equal(checkCostPreauth(td, 'r1').code, 'cost_preauth_run_id_mismatch');
-  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', cap_cny: 10 }), 'utf8');
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', cap_cny: 10, version_tier: 'prerelease' }), 'utf8');   // mrg-3 随件修
   assert.equal(checkCostPreauth(td, 'r1').code, 'ok');
   rmSync(td, { recursive: true, force: true });
 });
@@ -1570,9 +1570,9 @@ test('17:14 mock 产物隔离：mock:true 水印件 skip 联锁', async () => {
 test('18:09 嵌套解包：checkCostPreauth 兼容 {cost_preauth:{…}}/平铺', async () => {
   const { checkCostPreauth } = await import('../../src/fade001/round_runner.ts');
   const td = mkdtempSync(path.join(tmpdir(), 'nu-'));
-  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ cost_preauth: { approved_by: 'CFO', cap_cny: 10 } }), 'utf8');
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ cost_preauth: { approved_by: 'CFO', cap_cny: 10, version_tier: 'prerelease' } }), 'utf8');   // mrg-3 随件修
   assert.equal(checkCostPreauth(td, 'r1').code, 'ok');
-  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', cap_cny: 10 }), 'utf8');
+  writeFileSync(path.join(td, 'cost-preauth.json'), JSON.stringify({ approved_by: 'CFO', cap_cny: 10, version_tier: 'prerelease' }), 'utf8');   // mrg-3 随件修
   assert.equal(checkCostPreauth(td, 'r1').code, 'ok');
   rmSync(td, { recursive: true, force: true });
 });

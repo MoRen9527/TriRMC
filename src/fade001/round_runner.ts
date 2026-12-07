@@ -965,7 +965,7 @@ import { preRunAsserts } from './build_assertions.js';
 export function verifyCharterContentAnchor(
   charterPath: string, _commitInfo?: string, _contentSha16Deprecated?: string,
 ): { state: 'ok' | 'mismatch' | 'tool_fail'; code: CharterGateCode; note: string } {
-  let raw: Buffer;
+  let raw: import('node:buffer').Buffer;
   try { raw = readFileSync(charterPath); }
   catch (e) {
     return { state: 'tool_fail', code: 'GATE_TOOL_FAIL',
@@ -1849,7 +1849,7 @@ export function isScoreDrop(prevAvg: number | null, curAvg: number | null): bool
 }
 
 /** 守卫：diff 路径全在白名单内+冻结清单零触+体量≤上限——越界不采纳（§4 第二道） */
-export function buildGuard(changedFiles: string[], lineDelta: number, tcRoot: Path): { ok: boolean; reason: string } {
+export function buildGuard(changedFiles: string[], lineDelta: number, tcRoot: string): { ok: boolean; reason: string } {   // CTO 12:46 修：Path 类型名误写（本意 string）
   if (changedFiles.length > BUILD_MAX_FILES) return { ok: false, reason: `体量超限：${changedFiles.length} 文件 > ${BUILD_MAX_FILES}` };
   if (Math.abs(lineDelta) > BUILD_MAX_LINES) return { ok: false, reason: `体量超限：${Math.abs(lineDelta)} 行 > ${BUILD_MAX_LINES}` };
   // 修6（CTO 探针形落定）：施工工作树=TriCompany 仓→diff 吐**相对形**（runtime/cognition/x.py）——

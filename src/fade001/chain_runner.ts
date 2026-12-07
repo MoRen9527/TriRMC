@@ -335,7 +335,7 @@ export function makeChainRunner(paths: ChainRunnerPaths): ChainRunner & { stages
           retry_seq: _prior + 1,
           retry_of: (resumeStage !== null ? `resume-stage-${resumeStage}` : null),
           failure_class: failureClassOf(st.name, r.status, r.error),
-          anchor: `${st.name}#rc${r.status}@${_ts9}`,
+          anchor: `${st.name}:${r.status}:${_ts9}`,   // CTO 12:53 裁·双形归一 v12 形（stage:rc:ts）
           ts: _ts9 });
         // dce rc=3=halt_pending_ruling 候裁态（dce_steps.py 承录形）——投影关键词入 err·裁决面可判读
         const kind = st.name === 'dce' && r.status === 3 ? 'halt_pending_ruling（候 COS 裁决）' : '';

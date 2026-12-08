@@ -39,6 +39,13 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Build trimodel (types for compile)
+        run: |
+          cd TriModel
+          npm ci
+          npm run build
+          test -d dist && echo "trimodel dist OK"
+
       - name: Build agent-core
         run: |
           cd TriCompany/packages/agent-core
@@ -47,13 +54,6 @@ jobs:
           ln -sfn "$GITHUB_WORKSPACE/TriModel" node_modules/trimodel
           npm run build
           test -f dist/index.js && echo "agent-core dist OK"
-
-      - name: Build trimodel (types for compile)
-        run: |
-          cd TriModel
-          npm ci
-          npm run build
-          test -d dist && echo "trimodel dist OK"
 
       - name: Install (TriRMC)
         run: npm ci

@@ -1,0 +1,37 @@
+# ── TriRMC Build Pipeline（stage8 DP0 落位·草案 66b350f62 照形·现况适配 2026-12-09）──
+# 触发：v* tag push（DP1 预授权窗·台账 2688·CEO 保留面 SDE 裁窗）+ workflow_dispatch
+# 隔离形 AAT-2：CI runner 隔离跑·零触现役 daemon（8710 河源现役零扰·落位 commit 零 push）
+# D-46：零 secrets 值面（GITHUB_TOKEN 自动注入·零额外凭据）·D-39：零建议字段
+# 现况注：build 三 TS 错在途（fade001×2+app.ts cwd×1）——build step 首跑预期红·归因在途笔非管线形
+# runner=node 22（现役 TriRMC 工具链对表·TM5 重建链同族·草案 18 系勘过时适配）
+# package 步（TriCade 打包）候 CTO 定形摘除·artifact upload=DP2 MSI 衔接预留面
+
+name: Build TriRMC
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Assert artifacts
+        run: |
+          test -d dist/src || test -d dist
+          echo "TriRMC dist present"
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: trirmc-dist
+          path: dist/

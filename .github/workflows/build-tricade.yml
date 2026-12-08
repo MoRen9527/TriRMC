@@ -1,10 +1,12 @@
-# ── TriRMC Build Pipeline（stage8 DP0 落位·草案 66b350f62 照形·现况适配 2026-12-09）──
-# 触发：v* tag push（DP1 预授权窗·台账 2688·CEO 保留面 SDE 裁窗）+ workflow_dispatch
-# 隔离形 AAT-2：CI runner 隔离跑·零触现役 daemon（8710 河源现役零扰·落位 commit 零 push）
-# D-46：零 secrets 值面（GITHUB_TOKEN 自动注入·零额外凭据）·D-39：零建议字段
-# 现况注：build 三 TS 错在途（fade001×2+app.ts cwd×1）——build step 首跑预期红·归因在途笔非管线形
-# runner=node 22（现役 TriRMC 工具链对表·TM5 重建链同族·草案 18 系勘过时适配）
-# package 步（TriCade 打包）候 CTO 定形摘除·artifact upload=DP2 MSI 衔接预留面
+# ── TriRMC Build Pipeline v2（stage8 DP0 迭代·sibling link 面 CI 等价形·2026-12-09）──
+# 触发：v* tag push（DP1 预授权窗·台账 2688）+ workflow_dispatch
+# 隔离形 AAT-2：CI runner 隔离跑·零触现役 daemon（8710 河源现役零扰）
+# D-46：TriModel 仓 tracked 面零真值面实锚（.env.example 模板·key 系源码逻辑·真 .env gitignored）
+#   ——三仓 checkout 零值面落 runner ✓·零 secrets 配置（GITHUB_TOKEN 自动注入）
+# D-39：零建议字段
+# v2 迭代：sibling link 面 CI 等价形（TMV 先例多仓 checkout 照足——agent-core=TriCompany 仓
+#   packages/agent-core·trimodel=TriModel 仓 type-only 面编译依赖·照 HY 部署位白盒 link 同构）
+# 顺序注：TriRMC npm ci 清 node_modules——link 步须在 npm ci 后重铸（首跑教训承录）
 
 name: Build TriRMC
 
@@ -18,18 +20,57 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout TriRMC
+        uses: actions/checkout@v4
+
+      - name: Checkout TriCompany (agent-core source)
+        uses: actions/checkout@v4
+        with:
+          repository: MoRen9527/TriCompany
+          path: TriCompany
+
+      - name: Checkout TriModel (trimodel types source)
+        uses: actions/checkout@v4
+        with:
+          repository: MoRen9527/TriModel
+          path: TriModel
+
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Install
+
+      - name: Build agent-core
+        run: |
+          cd TriCompany/packages/agent-core
+          npm ci
+          npm run build
+          test -f dist/index.js && echo "agent-core dist OK"
+
+      - name: Build trimodel (types for compile)
+        run: |
+          cd TriModel
+          npm ci
+          npm run build
+          test -d dist && echo "trimodel dist OK"
+
+      - name: Install (TriRMC)
         run: npm ci
+
+      - name: Wire sibling links (HY whitebox-equivalent)
+        run: |
+          mkdir -p node_modules/@tricompany
+          ln -sfn "$(pwd)/TriCompany/packages/agent-core" node_modules/@tricompany/agent-core
+          ln -sfn "$(pwd)/TriModel" node_modules/trimodel
+          ls -la node_modules/@tricompany/ node_modules/trimodel
+
       - name: Build
         run: npm run build
+
       - name: Assert artifacts
         run: |
           test -d dist/src || test -d dist
           echo "TriRMC dist present"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

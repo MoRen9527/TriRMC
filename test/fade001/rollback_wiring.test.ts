@@ -8,6 +8,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 
+// DP-第二轮 C6 回退锚承录：本族=回退/债机械面用例（非成本纪律面）——关闸跑（同 round_runner.test 承录形）。
+process.env.FADE_COST_PREAUTH_GATE = '0';
+
 function makeGitRepo(td: string): { root: string; base: string; branch: string; buildHead: string } {
   const root = path.join(td, 'TriCompany');
   mkdirSync(root, { recursive: true });
@@ -258,7 +261,7 @@ describe('DP-057b 回退引擎接线级演练', () => {
     // ㊃ S7-ab 修（CTO 18:22 施工单②）：旧 failStreak 面规则**废用**（→null）；既有三规则零改
     assert.equal(nextStateTransition('test', { a: 90, b: 90, failStreak: 3 }), null);
     assert.equal(nextStateTransition('test', { a: 45, b: 44, testNoHighStreak: 8, onlineQualified: true })?.rule, 'S7-test-to-debug-ab');
-    const t5 = nextStateTransition('debug', { a: 91, b: 91 });
+    const t5 = nextStateTransition('debug', { a: 96, b: 96 });   // CEO 12-06 令：门槛 95
     assert.equal(t5?.rule, 'S7-debug-to-test');
     const t6 = nextStateTransition('prod', { a: 90, b: 96 });
     assert.equal(t6?.rule, 'S7-prod-to-test');

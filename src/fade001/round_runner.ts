@@ -99,7 +99,12 @@ export function nextStateTransition(current: FlagState, s: StateSignals): StateT
   const b = typeof s.b === 'number' ? s.b : null;
   const n = typeof s.failN === 'number' ? s.failN : 3;
   const failStreak = s.failStreak ?? 0;
-  if (current === 'debug' && a !== null && b !== null && a > 90 && b > 90) {
+  // DP-第二轮 IPD C8（任务书 v1.4·CTO 勘正卷 a5fe2a86b 两轴分离定形·CEO 批 3382n282 门槛值确认）：
+  // 运行态轴按 flag 态读门槛——debug→test=真跑联审 A/B 双>70（预发布层「账面可信线」）／
+  // test→prod=双>95（生产级·现门槛照）。**仅真跑分入判定**（mock 参考分不作晋级依据=CEO
+  // 红线）；版本层晋级（R→P→prod）走 version_tier_gate 四断门（ipd_stage_machine
+  // assert_version_tier·不含分·1c32b8d 正式门已落）——两轴分离零互叠。
+  if (current === 'debug' && a !== null && b !== null && a > 70 && b > 70) {
     return { from: 'debug', to: 'test', rule: 'S7-debug-to-test', basis: [a, b] };
   }
   if (current === 'test' && a !== null && b !== null && a > 95 && b > 95) {
@@ -218,14 +223,14 @@ export interface RunnerState {
   test_no_high_streak?: number;
   /** N 落实形（CTO 21:47）：上线资格——首次转态到 prod 置 true·永久（N=8）；false/缺=N=2（测试期）。 */
   online_qualified?: boolean;
-  // P4 批准权载体（CTO 卷 be7afadff §二·CEO 决议戊）：任务书派生链的审批挂载面
-  pending_charter_ref?: string | null;     // 待批任务书引用（派生任务书生成后挂载）
+  // P4 批准权载体（CTO 卷 be7afadff §二·CEO 决议戊）：进化意见书（fade-001 侧称谓·CEO 12-06 裁；外包 IPD 入口形=需求说明书）派生链的审批挂载面
+  pending_charter_ref?: string | null;     // 待批进化意见书引用（派生生成后挂载）
   // DP-014 守卫双修（CTO 规格 2026-11-23）：pending 所属 runId（跨 run 判重锚·旧 run 残留不挡新联审）
   charter_run_id?: string | null;
   /** DP-030（CTO 急修·一纸一轮）：裁决件消费戳 `<run_id>:<round_count>` */
   ruling_consumed_ref?: string | null;
   // charter_approval 值表登记（CTO 附注 2026-11-21·防枚举漂散·照 rubric_defect 先例）：
-  //   null = 未派生（无待批任务书）· 'CEO'/'COS' = 待批态（属主名·钩子写入）
+  //   null = 未派生（无待批进化意见书）· 'CEO'/'COS' = 待批态（属主名·钩子写入）
   //   'APPROVED_CEO'/'APPROVED_COS' = 已批态（挂载 choreography 后更新·拾取面可见）
   charter_approval?: 'CEO' | 'COS' | 'APPROVED_CEO' | 'APPROVED_COS' | null;
   round_history?: Array<{ round: number; average?: number | null; flag?: FlagState | null; at?: string }> | null;
@@ -247,6 +252,10 @@ export interface ChainRunner {
 
 export interface RoundParams {
   run_id: string;
+  /** CTO 2026-12-06 14:50 治三件（CEO 质疑缺口）：--re-verify 只读复验形（不产新件/不覆待批） */
+  re_verify?: boolean;
+  /** --re-verify/新 run 的修件锚（无锚=拒·re_verify_fix_ref_missing） */
+  fix_ref?: string;
   [k: string]: unknown;
 }
 
@@ -368,8 +377,265 @@ export interface LoopOutcome {
  * 状态机四支（225 款二）：debug=体内候裁决／test=直进／EXIT≥95=break+flag→prod／8 轮 FUSE=break 熔断。
  * prod 不入本循环（点火面拦截→单轮直走形·调用面守）。
  */
+// ── DP-第二轮 C5 门族（任务书 v1.4 C5 行·kickoff 2026-12-07·可测形模块级抽函数）──
+
+/** C5②（run_state 单源·manifest/close/notify 三账同源）：权威=close.json#run_state（TC 权威
+ *  判定·七席门族）；manifest（close_cli 落）与 notify_done.json（notify 段·缺席=skipped 合法形）
+ *  须同值（close 侧 'succeeded'=manifest 侧 'ok' 同语义归一）；divergent=拒因具名。零 throw。 */
+export function runStateTriSource(runDir: string): {
+  ok: boolean; close: string | null; manifest: string | null; notify: string | null; reason?: string;
+} {
+  const readRs = (f: string): string | null => {
+    try {
+      const d = JSON.parse(readFileSync(path.join(runDir, f), 'utf8')) as Record<string, unknown>;
+      const v = d.run_state;
+      return v === undefined || v === null ? null : String(v);
+    } catch { return null; }
+  };
+  try {
+    const norm = (v: string | null): string | null => (v === 'succeeded' ? 'ok' : v);
+    const close = norm(readRs('close.json'));
+    const manifest = norm(readRs('manifest.json'));
+    const notify = norm(readRs('notify_done.json'));
+    const cmp = [manifest, notify].filter((v) => v !== null);
+    if (close !== null && cmp.length > 0 && cmp.some((v) => v !== close)) {
+      return { ok: false, close, manifest, notify,
+        reason: `run_state_tri_source_divergent: close=${close} manifest=${manifest} notify=${notify}（C5② 单源拒）` };
+    }
+    if (close === null && (manifest !== null || notify !== null)) {
+      return { ok: false, close, manifest, notify,
+        reason: 'run_state_tri_source_divergent: 权威卷 close.json 缺而后续账在（C5② 单源拒）' };
+    }
+    return { ok: true, close, manifest, notify };
+  } catch (e) {
+    return { ok: false, close: null, manifest: null, notify: null,
+      reason: `tri-source read error: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/** C5③（P9 retry 字段面·loop 侧）：轮失败分级（拒因具名·err 尾判·零 throw）。 */
+export function classifyRoundFailure(run: { err?: string; failed_stage?: string }): string {
+  const e = String(run.err ?? '');
+  if (run.failed_stage) return 'stage_fail';
+  if (/partial/.test(e)) return 'run_state_partial';
+  if (/门拒|gate/i.test(e)) return 'gate_fail';
+  if (/rc=3|halt_pending/.test(e)) return 'halt_pending_ruling';
+  if (/timeout|ETIMEDOUT/i.test(e)) return 'timeout';
+  return 'stage_fail';
+}
+
+/** C5⑥（rc.2 前置⑧·runner-state 归零）：防 r12 遗留假熔断——归零域=熔断/续跑/连败/
+ *  施工回退/进化计数/pending 转态/消费戳 ref；round_count=统计域**永不重置**（A 件）；
+ *  pending_charter_ref/charter_run_id 跨归零保留（候裁件保全·C5① 分判面）。flag_state 照
+ *  flag.json 真源重读。journal runner_state_reset 留痕（runDir 载时）。 */
+export function resetRunnerState(io: RoundRunnerIo, st: RunnerState, reason: string, runDir?: string): RunnerState {
+  const zeroed: string[] = [];
+  const z = (k: keyof RunnerState, v: unknown): void => {
+    if (st[k] !== v) { zeroed.push(String(k)); (st as unknown as Record<string, unknown>)[k] = v; }
+  };
+  z('fuse_marker', false);
+  z('resume_stage', null);
+  z('fail_streak', 0);
+  z('test_consecutive_rounds', 0);
+  z('test_no_high_streak', 0);
+  z('evolve_attempts', 0);
+  z('build_fail_streak', 0);
+  z('build_rollback_pending', false);
+  z('build_wait_rounds', null);
+  z('pending_state_transition', null);
+  z('ruling_consumed_ref', null);
+  try { st.flag_state = readFlag(io).flag; } catch { /* flag 读败=face 留旧值（真源面零阻断） */ }
+  writeRunnerState(io, st);
+  if (runDir) {
+    appendStateJournal(runDir, { event: 'runner_state_reset', zeroed, reason,
+      round_count_kept: st.round_count });
+  }
+  return st;
+}
+
+/** DP-第二轮 C6（kickoff 2026-12-07·P10 CFO 口径·点火闸实装）：cost_preauth 预授权闸——
+ *  四态（missing/expired/run_id_mismatch/cap_exceeded）+cap 三面（cap_field_mismatch 坏形/
+ *  cap_over_hard_limit >10 不可放大/cap_exceeded run 累计）+version_tier=prerelease 必填。
+ *  mock 双免（FADE_MOCK/devmock- 前缀）=研发 mock 豁免同形。TC 侧 assert_cost_preauth 同谱
+ *  （字段名统一 cap_cny·CTO 16:26 裁/CFO 21:38 认·run 累计=cost-log/mock-cost delta_cny 合计）。
+ *  版本差实锚：本函数 v12-sessionid-resolve 线有形（d76de17·四态注释但 cap 同未实装）未并
+ *  sg dev——本席照 kickoff spec 于 sg dev 铸形（并线时近同形低冲突）。零 throw。 */
+export function checkCostPreauth(runDir: string, runId: string): { ok: boolean; code?: string; detail?: string } {
+  try {
+    const rid = String(runId ?? '');
+    const mock = ['1', 'true', 'yes'].includes(String(process.env.FADE_MOCK ?? '').toLowerCase()) || rid.startsWith('devmock-');
+    if (mock) return { ok: true, code: 'mock_exempt' };
+    const fp = path.join(String(runDir ?? ''), 'cost-preauth.json');
+    if (!existsSync(fp)) {
+      return { ok: false, code: 'cost_preauth_missing', detail: 'cost-preauth.json 缺（预发布 run 须 CFO 预授权面）' };
+    }
+    let doc: Record<string, unknown>;
+    try {
+      doc = JSON.parse(readFileSync(fp, 'utf8')) as Record<string, unknown>;
+      // CTO 2026-12-06 18:09 裁（形差假拒闭环）：兼容嵌套 {cost_preauth:{…}}/平铺两形
+      const _inner = doc.cost_preauth;
+      if (_inner && typeof _inner === 'object') doc = _inner as Record<string, unknown>;
+    } catch {
+      return { ok: false, code: 'cost_preauth_missing', detail: '预授权件不可解析' };
+    }
+    if (!String(doc.approved_by ?? '').trim()) {
+      return { ok: false, code: 'cost_preauth_missing', detail: '预授权面 approved_by 缺' };
+    }
+    // C6/P10②：version_tier=prerelease 必填
+    if (String(doc.version_tier ?? '').trim() !== 'prerelease') {
+      return { ok: false, code: 'preauth_version_tier_missing',
+        detail: `version_tier=${JSON.stringify(doc.version_tier)} ≠ prerelease（P10② 必填）` };
+    }
+    // CTO 2026-12-06 16:26 对齐：expired/run_id_mismatch 两态
+    const exp = String(doc.expires_at ?? '').trim();
+    if (exp) {
+      const t = Date.parse(exp);
+      if (Number.isNaN(t)) return { ok: false, code: 'cost_preauth_missing', detail: `expires_at 坏形: ${exp}` };
+      if (t < Date.now()) return { ok: false, code: 'cost_preauth_expired', detail: `预授权已过期（${exp}）` };
+    }
+    const prid = String(doc.run_id ?? '').trim();
+    if (prid && rid.trim() && prid !== rid.trim()) {
+      return { ok: false, code: 'cost_preauth_run_id_mismatch', detail: `预授权 run_id=${prid} ≠ ${rid}` };
+    }
+    // C6/P10② cap 三面：cap_cny 坏形=cap_field_mismatch；>10=cap_over_hard_limit（clamp 不可放大）；
+    // run 累计（cost-log/mock-cost delta_cny 合计·TC writer 形三键序）>cap=cap_exceeded。
+    const capRaw: unknown = doc.cap_cny;
+    if (capRaw !== undefined && capRaw !== null && typeof capRaw !== 'number') {
+      return { ok: false, code: 'cap_field_mismatch', detail: `cap_cny=${JSON.stringify(capRaw)} 非数值（P10② cap 对齐 cap_cny）` };
+    }
+    const cap = Math.min(typeof capRaw === 'number' ? capRaw : 10, 10);   // ≤10 硬上限不可放大
+    let total = 0;
+    for (const logName of ['cost-log.jsonl', 'mock-cost.jsonl']) {
+      try {
+        const lp = path.join(String(runDir ?? ''), logName);
+        if (!existsSync(lp)) continue;
+        for (const line of readFileSync(lp, 'utf8').split('\n')) {
+          if (!line.trim()) continue;
+          try {
+            const rec = JSON.parse(line) as Record<string, unknown>;
+            const v = rec.delta_cny ?? rec.cost_cny ?? rec.cost;
+            if (typeof v === 'number') total += v;
+          } catch { /* 坏行零计 */ }
+        }
+      } catch { /* 读败零计 */ }
+    }
+    if (total > cap) {
+      return { ok: false, code: 'cost_cap_exceeded', detail: `run 累计 ${total.toFixed(4)} CNY > 上限 ${cap.toFixed(2)}（即停等批）` };
+    }
+    return { ok: true, code: 'ok' };
+  } catch (e) {
+    return { ok: false, code: 'cost_preauth_missing', detail: `checkCostPreauth 异常: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+// ── v12 并线增量（mrg-1·COS+COO 联署·kickoff 20261207-v12-merge-w62）： ──
+// 三笔高冲突语义归一=C6 后铸为准（checkCostPreauth 上方 C6 形·cap 实装+version_tier 面
+// +四态/嵌套解包全含=v12 三笔〔173a424/de586b4/d76de17〕增量语义已吸收）；本段=v12 增量
+// 函数（interlockExitCode 治三件②锚+checkPendingCharterInterlock 联锁/作废件 skip/mock 双免
+// /TMV 判据·两笔中冲突手工+四笔低机械归此）。
+
+/**
+ * CTO 2026-12-06 14:50 治三件（CEO 质疑缺口）①联锁②锚：
+ * 扫 <run-dir>/charter-staging/<RID>/charter-*.json——未签（signed 缺/0/false/空）且非 --re-verify
+ * 放行→拒启动 ignite_refused_pending_charter（exit 4 映射在调用面）；--re-verify 须带 --fix-ref
+ * （无锚=拒 re_verify_fix_ref_missing）。坏件=未签面保守（fail-closed）。
+ */
+/** CTO 2026-12-06 15:01 修（负例自测）：联锁拒绝→exit 4 判据纯函数（ignite 面消费）——
+ *  refused 分支须显式退出码 4（拒读打印 ✓ 但 exit=0 非 fail-closed）。 */
+export function interlockExitCode(exit: LoopExitReason | null | undefined): number {
+  const d = String((exit as { detail?: string } | null)?.detail ?? '');
+  if (exit && exit.kind === 'failed'
+      && (d.startsWith('ignite_refused_pending_charter') || d.startsWith('re_verify_fix_ref_missing'))) {
+    return 4;
+  }
+  return 0;
+}
+
+
+/** CTO 2026-12-06 7008b0559 §二（成本门·正式·FSD 实施）：run 启动面 cost_preauth 前置断言——
+ *  预发布（非 mock）run 无 <run-dir>/cost-preauth.json（approved_by 缺）=blocked cost_preauth_missing；
+ *  mock run（env FADE_MOCK=1 或 run_id devmock- 前缀）免（两账隔离族形）。 */
+
+
+export function checkPendingCharterInterlock(params: {
+  runDir?: string; run_id?: string; re_verify?: boolean; fix_ref?: string; tmvRoot?: string; toWeek?: string;
+}): { blocked: boolean; code?: string; detail?: string; pending_files?: string[] } {
+  const runDir = String(params.runDir ?? '');
+  if (params.re_verify && !String(params.fix_ref ?? '').trim()) {
+    return { blocked: true, code: 're_verify_fix_ref_missing',
+      detail: '--re-verify 须带 --fix-ref <commit>（无锚=拒）' };
+  }
+  // CTO 14:55：判据位已移 TMV 面——runDir 不再参与扫描（保留参面兼容调用）
+  // CTO 2026-12-06 14:55 判据位修：charter 成束落位=**TMV 仓面**（原 <run-dir>/charter-staging 恒空=放行漏拦）
+  const _tmv = String(params.tmvRoot ?? '');
+  const _tw = String(params.toWeek ?? '');
+  let stagingRoot = '';
+  if (_tmv && _tw) {
+    const _op = path.join(_tmv, 'docs', 'workflow', 'operating-records');
+    const _wk = resolveWeekDir(_op, _tw).week;
+    if (_wk) stagingRoot = path.join(_op, _wk, 'charter-staging');
+  }
+  // CTO 2026-12-06 16:27 裁：研发 mock 双免（与 cost_preauth mock_exempt 同形）——run-id devmock-
+  // 前缀/manifest.mock/FADE_MOCK=1→联锁 skip（mock run 不产真 charter·dev-stage artifact 语义）+journal
+  const _rid0 = String(params.run_id ?? '');
+  const _envMock0 = ['1', 'true', 'yes'].includes(String(process.env.FADE_MOCK ?? '').toLowerCase());
+  let _manMock0 = false;
+  try {
+    const _mf0 = path.join(String(params.runDir ?? ''), 'version-manifest.json');
+    if (existsSync(_mf0)) _manMock0 = JSON.parse(readFileSync(_mf0, 'utf8')).mock === true;
+  } catch { _manMock0 = false; }
+  if (_rid0.startsWith('devmock-') || _envMock0 || _manMock0) {
+    appendStateJournal(String(params.runDir ?? ''), { event: 'charter_mock_skipped', run_id: _rid0 });
+    return { blocked: false, code: 'charter_mock_skipped' };
+  }
+  if (!stagingRoot) return { blocked: false };   // 两表面缺=零待批（放行照前）
+  const pend: string[] = [];
+  try {
+    for (const rid of readdirSync(stagingRoot)) {
+      const rd2 = path.join(stagingRoot, rid);
+      let names: string[] = [];
+      try { names = readdirSync(rd2); } catch { continue; }
+      for (const fn2 of names) {
+        if (!/^charter-.*\.json$/.test(fn2)) continue;
+        // CTO 2026-12-06 16:24 裁（保留扫描面·skip 判据）：同目录 INVALIDATED-dev-stage-artifact.md（or
+        // INVALIDATED-*.md 无效标记面）存在→该件作废 skip（非有效 pending·journal 留痕不静默）；无标记→仍拒
+        let _invalidated = false;
+        try {
+          _invalidated = names.some((n2) => /^INVALIDATED-.*\.md$/.test(n2));
+        } catch { _invalidated = false; }
+        if (_invalidated) {
+          appendStateJournal(runDir, { event: 'charter_invalidated_skipped', file: fn2, rid });
+          continue;
+        }
+        const fp = path.join(rd2, fn2);
+        try {
+          const doc = JSON.parse(readFileSync(fp, 'utf8')) as Record<string, unknown>;
+          // CTO 2026-12-06 17:14 裁（mock 产物隔离·双保险）：mock:true 水印件 skip（不触联锁）
+          if (doc.mock === true) continue;
+          const sv = doc.signed;
+          const isSigned = !(sv === undefined || sv === null || sv === 0 || sv === '0'
+            || sv === false || sv === '');
+          if (!isSigned) pend.push(fp);
+        } catch { pend.push(fp); }
+      }
+    }
+  } catch { /* 目录缺=零待批 */ }
+  if (pend.length && !params.re_verify) {
+    return { blocked: true, code: 'ignite_refused_pending_charter',
+      detail: '待批件未签 ' + pend.length + ' 件——候 CEO 签批 or --re-verify（须 --fix-ref）',
+      pending_files: pend.slice(0, 3) };
+  }
+  return { blocked: false };
+
+}
+
 export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; checks?: Record<string, unknown> }): Promise<LoopOutcome> {
   ensureFlagInit(io);   // DP-038/T4 ②：初始化断言（首轮显式写 debug·缺省不再承担直进面）
+  // CTO 2026-12-06 14:50 治三件（CEO 质疑缺口）：启动联锁——待批未签→拒启动（--re-verify 例外须 --fix-ref）
+  const _ilock = checkPendingCharterInterlock({ runDir: String(ignite.params.runDir ?? ''), run_id: String(ignite.params.run_id ?? ''), re_verify: ignite.params.re_verify, fix_ref: ignite.params.fix_ref, tmvRoot: String(ignite.params.tmvRoot ?? ''), toWeek: String(ignite.params.toWeek ?? '') });
+  if (_ilock.blocked) {
+    return { exit: { kind: 'failed', detail: `${_ilock.code}: ${_ilock.detail ?? ''}` }, rounds_run: 0,
+      final_state: readRunnerState(io), rounds_started: 0 };
+  }
   const flagVol = readFlag(io);
   if (flagVol.flag === 'prod') {
     throw new Error('prod 不入 loop（点火面拦截→单轮直走形·D1 §一 prod 分支）');
@@ -380,6 +646,29 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
   let params = ignite.params;
   // #16（DP-009·CTO e9fb4dddc）：链层 runId 注入轮态（老 state 无此字段=宽容补写·随既有 writeRunnerState 落盘）
   st.run_id = (params.run_id as string | undefined) ?? null;
+  // DP-第二轮 C5⑥（rc.2 前置⑧·任务书 C5 行）：runner-state 归零——防 r12 遗留假熔断。
+  // params.reset_runner_state=true → 点火一次性归零（round_count 统计域永不重置·A 件；
+  // 候裁件 ref 保全）·用毕清键（零重复归零）。独立 queue-root 注入面=io.queueRoot 既有形。
+  if (params.reset_runner_state === true) {
+    try { resetRunnerState(io, st, 'rc2-前置⑧ runner-state 归零（reset_runner_state·防 r12 遗留假熔断）',
+      String(params.runDir ?? '')); } catch { /* 归零面零阻断 */ }
+    params.reset_runner_state = false;
+  }
+  // DP-第二轮 C6（点火闸实装·P10 CFO 口径）：cost_preauth 预授权闸——**test 态（预发布）才闸**
+  // （preauth 件 version_tier=prerelease 面=预发布 run 语义·P10②；debug=研发面零闸·零新闸面破既有）；
+  // 红=拒点火 fail-closed（cap_exceeded 分支·run 累计>cap→拒·≤10 硬上限不可放大；mock 双免同形）。
+  // 回退锚 env FADE_COST_PREAUTH_GATE=0（照 chainGateStrict 回退锚先例形）。
+  if (readFlag(io).flag === 'test' && process.env.FADE_COST_PREAUTH_GATE !== '0') {
+    const _cpg = checkCostPreauth(String(ignite.params.runDir ?? ''), String(ignite.params.run_id ?? ''));
+    if (!_cpg.ok) {
+      return {
+        exit: { kind: 'failed', detail: `cost_preauth 拒点火（${_cpg.code}: ${_cpg.detail}）——C6/P10 点火闸 fail-closed` },
+        rounds_run: 0,
+        rounds_started: 0,
+        final_state: st,
+      };
+    }
+  }
   // A 件 ③b：点火新窗——flag≠test 清连续计数并持久化（test 窗保留续算·E2/E3 转换后已清）
   if (readFlag(io).flag !== 'test') {
     if ((st.test_consecutive_rounds ?? 0) !== 0) {
@@ -506,6 +795,13 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
     const run = await io.chainRunner.run(params, resumeStage);   // 十段链+Skill 段程序化 spawn（节 4 接装）
     if (!run.ok) {                                               // 款三纪律：段报错停 fail-closed
       st.fail_streak = (st.fail_streak ?? 0) + 1;
+      // DP-第二轮 C5③（P9 retry 字段面·loop 侧）：round_fail 事件补 retry_seq/retry_of/failure_class
+      // （retry_seq=连续失败计数·retry_of=resume 链 ref·failure_class=分级拒因具名）
+      appendStateJournal(String(params.runDir ?? ''), { event: 'round_fail',
+        run_id: String(params.run_id ?? ''), retry_seq: st.fail_streak,
+        retry_of: (resumeStage !== null ? `resume-stage-${resumeStage}` : null),
+        failure_class: classifyRoundFailure(run),
+        failed_stage: run.failed_stage ?? null, err_tail: String(run.err ?? '').slice(-200) });
       maybeChainFailRollback(io, st, params);
       writeRunnerState(io, st);
       return { exit: { kind: 'failed', detail: `run failed: ${run.err ?? 'unknown'}` }, rounds_run: rounds, rounds_started: roundsStarted, final_state: st };
@@ -630,7 +926,8 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
  *  A/B = mean-of-seat-means（优先取 joint-review.seat_means·缺则由 faces 现算，聚合口径不变）；
  *  门槛：debug 态 A>90 且 B>90 = bothPass（达标轮不生成 charter）。 */
 export interface JointGrade { a: number | null; b: number | null; bothPass: boolean; }
-export const JOINT_GRADE_THRESHOLD = 90;
+// CTO 2026-12-06 10:55 裁（与 S7 状态门槛两常量分立·评分轴单源）：charter-skip 判据 90→95
+export const JOINT_GRADE_THRESHOLD = 95;
 
 export function computeJointGrade(jr: unknown): JointGrade {
   const doc = (jr ?? {}) as { seat_means?: { a?: number | null; b?: number | null }; faces?: Record<string, unknown> };
@@ -668,7 +965,7 @@ import { preRunAsserts } from './build_assertions.js';
 export function verifyCharterContentAnchor(
   charterPath: string, _commitInfo?: string, _contentSha16Deprecated?: string,
 ): { state: 'ok' | 'mismatch' | 'tool_fail'; code: CharterGateCode; note: string } {
-  let raw: Buffer;
+  let raw: import('node:buffer').Buffer;
   try { raw = readFileSync(charterPath); }
   catch (e) {
     return { state: 'tool_fail', code: 'GATE_TOOL_FAIL',
@@ -943,10 +1240,27 @@ export function backfillFromJoint(runDir: string): void {
  *  本钩子=debug 态专用·approver 恒 CEO（CTO 终审附注）；若将来多态复用→改走 flagApprovalOwner 派生。
  *  幂等：pending_charter_ref 已在=不重复生成；fail-closed：生成器拒/异常=state 不动，stderr 如实留痕。 */
 export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params: RoundParams): Promise<void> {
+  // CTO 12-06 14:50 治三件：--re-verify 只读复验形——不产新件/不覆待批（staging 写面全 skip 观察）
+  if (params.re_verify) {
+    appendStateJournal(String(params.runDir ?? ''), { event: 'charter_staging_skip_reverify', fix_ref: String(params.fix_ref ?? '') });
+    return;
+  }
   const runDir = typeof params.runDir === 'string' ? params.runDir : '';
   if (!runDir) return;
   const opinionsPath = path.join(runDir, 'opinions.json');
   if (!existsSync(opinionsPath)) return;                        // 联审未产=零行为（no-op）
+  // DP-第二轮 C5①（任务书 C5 行·charter_hook 首份成束分判）：判据=**同 run_id 已有 charter 才
+  // skip**——首份照产（不受批态影响·成束入仓=前置④）；--re-verify 只 skip 第二份（重入防重复
+  // 成束——approved 绕过幂等守卫的重入形=本门拦）。charter-skip.json 非任务书零计。
+  try {
+    const _existing = readdirSync(runDir)
+      .filter((f) => f.startsWith('charter-') && f.endsWith('.json') && f !== 'charter-skip.json');
+    if (_existing.length > 0) {
+      appendStateJournal(runDir, { event: 'charter_skip_second', run_id: String(params.run_id ?? ''),
+        existing: _existing.length, note: '同 run_id 已有 charter（C5① 首份成束分判·第二份 skip）' });
+      return;
+    }
+  } catch { /* 目录读败=照产链（留痕零阻断） */ }
   // DP-014 守卫双修同判形：approved 不挡·pending 属本 run 才短路
   const _ap = st.charter_approval === 'APPROVED_CEO' || st.charter_approval === 'APPROVED_COS';
   if (!_ap && st.pending_charter_ref && st.charter_run_id === params.run_id) return;   // 幂等：本 run 已挂待批不重复
@@ -976,16 +1290,20 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
     // 记待批——批门只在消费处判（挂载步/施工步·两处已加）。失败只留痕不阻轮。
     try {
       // R3 修（CTO 施工单）：toWeek（服务下一轮）+长格式归一（短形→null→fail-closed 拒+journal）
-      const week = normWeek(params.toWeek);
-      const runId = String(params.run_id ?? 'unknown');
+      // COS/CTO 12-06 13:31 裁：normWeek（仅 long）→resolveWeekDir（短形唯一后缀推/不猜年/ambiguous 拒·零语义放松）
       const tmvRootS = String(params.tmvRoot ?? '');
+      const _wkStage = resolveWeekDir(path.join(tmvRootS, 'docs', 'workflow', 'operating-records'), params.toWeek);
+      const week = _wkStage.week;
+      const runId = String(params.run_id ?? 'unknown');
       if (!week) {
         appendStateJournal(String(params.runDir ?? ''), { event: 'week_format_invalid', where: 'charter-staging', got: String(params.toWeek ?? '') });
       } else if (tmvRootS) {
         // 修9：暂存仓=本仓（TMV·当周目录——挂载步已用的同仓根参数），非 TriCompany
-        const stageDir = path.join(tmvRootS, 'docs', 'workflow', 'operating-records', week, 'charter-staging', runId);
+        // CTO 2026-12-06 17:14 裁（mock 产物隔离）：mock run 成束落 mock-charter-staging/（mock 命名空间·不混真面）
+        const _stgName = (['1', 'true', 'yes'].includes(String(process.env.FADE_MOCK ?? '').toLowerCase()) || String(params.run_id ?? '').startsWith('devmock-')) ? 'mock-charter-staging' : 'charter-staging';
+        const stageDir = path.join(tmvRootS, 'docs', 'workflow', 'operating-records', week, _stgName, runId);
         mkdirSync(stageDir, { recursive: true });
-        // 成束：任务书 + 来源件（同束·断言写束内仓内相对路径；原件只进溯源字段〔CTO 修1〕）
+        // 成束：进化意见书（fade-001 侧称谓·CEO 12-06 裁）+ 来源件（同束·断言写束内仓内相对路径；原件只进溯源字段〔CTO 修1〕）
         const srcDir = path.join(stageDir, 'sources');
         mkdirSync(srcDir, { recursive: true });
         const stageFile = path.join(stageDir, `charter-${io.nowIso().replace(/[-:.]/g, '')}.json`);
@@ -1020,9 +1338,11 @@ export async function tryCharterHook(io: RoundRunnerIo, st: RunnerState, params:
     }
     // CAO 批门规范 v1.1（TC@1bc7098 §三B）+ caoApprovalGate（消费处语义·复核修1）：
     // 两层拒形=「不置 pending+留痕」（未签件保留=待签·**不 rm**——rm 会让暂存件/待签件消失）。
+    // CTO 2026-12-06 14:30 修（charter-hook obj undefined reading 'commit'）：_caoA 可缺
+    // （cao_approval 键无）——可选链守卫（gate 面自判 undefined 拒照）
     const _anchor = verifyCharterContentAnchor(charterPath,
-      String((_caoA as Record<string, unknown>).commit ?? ''),
-      String((_caoA as Record<string, unknown>).content_sha256_16 ?? ''));
+      String(_caoA?.commit ?? ''),
+      String(_caoA?.content_sha256_16 ?? ''));
     const gateOk = _gate.ok && _anchor.state === 'ok';
     if (!gateOk) {
       console.error('[fade001:charter-hook] ' + JSON.stringify({
@@ -1158,6 +1478,12 @@ export async function mountAndDispatch(io: RoundRunnerIo, st: RunnerState, param
       }
     };
     walk(stagingRoot);
+    // DP-第二轮 C5④（P7 审批链面）：已签件 approval 事件落 state journal（chain-journal 同文件
+    // 同形）——审批链动作审计面补 loop 侧（chain_runner 侧 approval_chain=preflight 读数形·本件=签批落地形）。
+    if (signed.length > 0) {
+      appendStateJournal(_runDirJ, { event: 'approval_chain_signed', run_id: _runId,
+        charters: signed.map((s) => s.id).slice(0, 8), count: signed.length });
+    }
     // picked 账（pickup-state.json·Python 件同源）
     const picked = new Set<string>();
     try {
@@ -1210,11 +1536,30 @@ export async function tryCharterMount(io: RoundRunnerIo, st: RunnerState, params
   }
   // R3 修：toWeek（服务下一轮）+长格式归一（短形→null→fail-closed）
   const tmvRoot = typeof params.tmvRoot === 'string' ? params.tmvRoot : '';
-  const week = normWeek(params.toWeek);
+  // COS/CTO 12-06 13:31 裁：resolveWeekDir（短形后缀推/不猜年/ambiguous 拒·零语义放松）
+  const _wkMount = resolveWeekDir(path.join(tmvRoot, 'docs', 'workflow', 'operating-records'), params.toWeek);
+  const week = _wkMount.week;
   if (!tmvRoot || !week) {
     appendStateJournal(String(params.runDir ?? ''), { event: 'week_format_invalid', where: 'charter-mount', got: String(params.toWeek ?? '') });
     console.error('[fade001:charter-mount] tmvRoot/toWeek(长格式) missing (fail-closed)'); return;
   }
+  // CTO 12-06 14:50 治三件③：同 run 重跑禁产第二份（exist→skip 观察·待批唯一=第 7 跑那份）
+  try {
+    const _treesRoot = path.join(tmvRoot, 'docs', 'workflow', 'operating-records', week, 'trees');
+    for (const _tn of readdirSync(_treesRoot)) {
+      if (!_tn.startsWith('fade001-evolve-')) continue;
+      const _mp = path.join(_treesRoot, _tn, 'mount-manifest.json');
+      if (!existsSync(_mp)) continue;
+      try {
+        const _md = JSON.parse(readFileSync(_mp, 'utf8')) as Record<string, unknown>;
+        if (String(_md.run_id ?? '') === String(params.run_id ?? '')) {
+          appendStateJournal(String(params.runDir ?? ''), { event: 'mount_skipped_existing', run_id: String(params.run_id ?? ''), tree: _tn });
+          console.error(`[fade001:charter-mount] 同 run 已挂（${_tn}）——skip 观察不新写`);
+          return;
+        }
+      } catch { /* 坏 manifest=继续扫 */ }
+    }
+  } catch { /* trees 目录缺=零既有 */ }
   const stamp = io.nowIso().replace(/[-:.]/g, '');
   const dir = path.join(tmvRoot, 'docs', 'workflow', 'operating-records', week, 'trees', `fade001-evolve-${stamp}`);
   try {
@@ -1504,7 +1849,7 @@ export function isScoreDrop(prevAvg: number | null, curAvg: number | null): bool
 }
 
 /** 守卫：diff 路径全在白名单内+冻结清单零触+体量≤上限——越界不采纳（§4 第二道） */
-export function buildGuard(changedFiles: string[], lineDelta: number, tcRoot: Path): { ok: boolean; reason: string } {
+export function buildGuard(changedFiles: string[], lineDelta: number, tcRoot: string): { ok: boolean; reason: string } {   // CTO 12:46 修：Path 类型名误写（本意 string）
   if (changedFiles.length > BUILD_MAX_FILES) return { ok: false, reason: `体量超限：${changedFiles.length} 文件 > ${BUILD_MAX_FILES}` };
   if (Math.abs(lineDelta) > BUILD_MAX_LINES) return { ok: false, reason: `体量超限：${Math.abs(lineDelta)} 行 > ${BUILD_MAX_LINES}` };
   // 修6（CTO 探针形落定）：施工工作树=TriCompany 仓→diff 吐**相对形**（runtime/cognition/x.py）——

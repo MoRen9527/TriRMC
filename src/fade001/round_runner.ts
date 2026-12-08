@@ -70,7 +70,7 @@ export interface StateTransition {
   ab_n?: number;
   from: FlagState;
   to: FlagState;
-  rule: 'S7-debug-to-test' | 'S7-test-to-prod' | 'S7-prod-to-test' | 'S7-test-to-debug' | 'S7-test-to-debug-evolve';
+  rule: 'S7-debug-to-test' | 'S7-test-to-prod' | 'S7-prod-to-test' | 'S7-test-to-debug' | 'S7-test-to-debug-evolve' | 'S7-test-to-debug-ab';
   basis: [number | null, number | null];
 }
 /** §七：state 变更 journal（chain-journal.jsonl 追加·与 chain_runner 同文件同形） */
@@ -233,6 +233,8 @@ export interface RunnerState {
   //   null = 未派生（无待批进化意见书）· 'CEO'/'COS' = 待批态（属主名·钩子写入）
   //   'APPROVED_CEO'/'APPROVED_COS' = 已批态（挂载 choreography 后更新·拾取面可见）
   charter_approval?: 'CEO' | 'COS' | 'APPROVED_CEO' | 'APPROVED_COS' | null;
+  /** 暂存成束送达态（成束 git push 结果·下轮重试消费面·挂载/施工核对锚） */
+  charter_staging_delivered?: boolean | null;
   round_history?: Array<{ round: number; average?: number | null; flag?: FlagState | null; at?: string }> | null;
 }
 
@@ -1801,7 +1803,7 @@ export function digestCandidateIfReady(
   // last_build_round < round_count - 1（自增补偿形）
   if (opts.bsAction !== undefined) {
     if (opts.bsAction === 'built') return false;   // 当轮 built=不释放无 journal
-  } else if (st.last_build_round !== null && st.last_build_round >= st.round_count - 1) {
+  } else if (st.last_build_round != null && st.last_build_round >= st.round_count - 1) {
     return false;                                   // 退用形：当轮 built（round 记本轮）
   }
   const streak = st.build_fail_streak ?? 0;
@@ -1995,7 +1997,7 @@ export async function runCharterBuild(io: RoundRunnerIo, st: RunnerState, params
         const cands = readdirSync(stageDir).filter((f) => f.endsWith('.json')).sort();
         for (const c of cands) {
           try {
-            if (charterGateCheck(readFileSync(path.join(stageDir, c), 'utf8')).code === 'PASS') {
+            if (charterGateCheck(readFileSync(path.join(stageDir, c))).code === 'PASS') {
               charterRef = path.join(stageDir, c);
               break;
             }

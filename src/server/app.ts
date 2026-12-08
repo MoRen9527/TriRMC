@@ -317,7 +317,7 @@ export function createTriMCApp(env: TriMCEnv) {
             chunks.push(chunk);
           }
           const raw = Buffer.concat(chunks).toString('utf-8');
-          let body: { name?: string; task?: string };
+          let body: { name?: string; task?: string; cwd?: string };
           try {
             body = JSON.parse(raw);
           } catch {

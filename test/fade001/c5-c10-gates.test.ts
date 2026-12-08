@@ -260,8 +260,8 @@ describe('C5③ chain-journal 事件三字段+chain_end/C10', () => {
     assert.equal(ev[0].retry_seq, 1);
     assert.equal(ev[0].retry_of, null);
     assert.equal(ev[0].failure_class, 'halt_pending_ruling');
-    // CTO 修形令 2026-12-07：anchor=stage+rc+ts 三要素（CHO C ④断点声明形·事件产生时声明）
-    assert.match(String(ev[0].anchor), /^dce#rc3@\d{4}-\d{2}-\d{2}T/);
+    // CTO 修形令 2026-12-07+12:53 双形归一：anchor=stage:rc:ts 三要素（b5cf84e 归一形承录·事件产生时声明）
+    assert.match(String(ev[0].anchor), /^dce:3:\d{4}-\d{2}-\d{2}T/);
   });
 
   it('正案：全绿链 → chain_end 载 run_state_tri_source（ok）+retry_seq=0+failure_class null', async () => {

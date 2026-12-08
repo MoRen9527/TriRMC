@@ -361,14 +361,14 @@ export function generateCharter(
   const _caoIn = opts.caoApproval ?? ((doc as unknown as Record<string, unknown>).cao_approval as CaoApproval | undefined);
   const _cao = validateCaoApproval(_caoIn);
   if (_cao.ok) {
-    charter.cao_approval = _caoIn;
+    const _caoBlock: CaoApproval = { ...(_caoIn as CaoApproval), content_sha256_16: '' };
+    charter.cao_approval = _caoBlock;
     // 规范 v1.1 生成侧自动签名（TC@1bc7098）：对「将要写盘的文本」整体算指纹
     // （两键空形态·JSON.stringify(…,2)+LF=挂载面写盘同形）→ 值回填——回填不破签
     //（指纹对置空归一形态算·回填前后指纹一致）。csha 键先空值占位（指纹定义域
     // 键须在·否则签后新增键行=置空归一形态漂移→门必拒 CONTENT_CHANGED 实锚）。
-    charter.cao_approval.content_sha256_16 = '';
     const _fpText = JSON.stringify(charter, null, 2) + String.fromCharCode(10);
-    charter.cao_approval.content_sha256_16 = fingerprintBytes(Buffer.from(_fpText, 'utf8'))[0];
+    _caoBlock.content_sha256_16 = fingerprintBytes(Buffer.from(_fpText, 'utf8'))[0];
   } else {
     charter.gated = true;
     charter.gate_reason = 'cao_not_approved';

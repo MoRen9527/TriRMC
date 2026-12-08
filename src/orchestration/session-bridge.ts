@@ -1,9 +1,10 @@
-// ── Session Bridge (T2·dsh CLI 形改指·BOD 裁119②·FSD 主刀) ──
-// TriRMC 编排层 ↔ dsh 会话桥（三 API 改指形·候 CTO 完工门禁二审）：
-//   spawn  → dsh --profile headless "<task>"                   → 会话 boot（headless profile·受限工具集）
-//            （dsh rc.2 无命名 CLI 通道·employeeId 走 session-id→employeeId 映射面·da-4）
-//   list   → ~/.dsh/sessions 工作区会话族扫描                   → 注册表（agentId↔sessionId↔employeeId）
-//   send   → dsh --profile headless --session-id <uuid> "<msg>" → 回复文本
+// ── Session Bridge (T2·dsh CLI 形改指·BOD 裁119②·FSD 主刀；TM4 executor 改形 claude 形开关增) ──
+// TriRMC 编排层 ↔ 会话桥（三 API·TM4 双形开关：execMode 缺省 'dsh'=现役零变·'claude'=TCOS 迁移新形）：
+//   spawn（dsh）  → dsh --profile headless "<task>"                   → 会话 boot（headless profile·受限工具集）
+//   spawn（claude）→ claude -p "<task>" --session-id <预指派 uuid>     → 会话 boot（预指派即会话 id·实勘四发形 24bc53767）
+//   list          → ~/.dsh/sessions 工作区会话族扫描                   → 注册表（claude 形注册表源候后续 TM·TM4 零动）
+//   send（dsh）   → dsh --profile headless --session-id <uuid> "<msg>" → 回复文本
+//   send（claude）→ claude --resume <sessionId> -p "<msg>"             → 同 id 重入（裸 uuid·registry 前缀形防抖剥回）
 //
 // PATH 解析序三段（五判据④·禁静默回退 claude）：
 //   ①显式 dshBin（SessionBridgeOptions/调用方注入）→ ②env TRIRMC_DSH_BIN →
@@ -23,6 +24,7 @@
 // +CTO 门禁五判据+fsd-t2-design-20261116.md 方案卷（一审绿 PASS）
 
 import { execFile, execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -81,6 +83,17 @@ export interface SessionBridgeOptions {
   messageTimeoutMs?: number;
   /** spawn 超时，默认 90s */
   spawnTimeoutMs?: number;
+  /**
+   * 执行器形（TM4 TCOS 迁移改形·charter 4d4ec5190 §一期条1/2·CEO 21:36:59 批生效）：
+   * 'dsh'=现役形（缺省·现役零变）；'claude'=claude code headless 形——
+   * spawn=`claude -p "<task>" --session-id <预指派 uuid>`（预指派即会话 id·--resume 同 id 重入锚）、
+   * send=`claude --resume <sessionId> -p "<msg>"`。显式选形非静默回退（五判据④
+   * fail-visible 精神照守：dsh 探测落空仍 fail-visible，不偷换 claude）。
+   * env 双读 TCOS_EXEC_MODE ?? TRIRMC_EXEC_MODE（照现役双读族形）。
+   */
+  execMode?: 'dsh' | 'claude';
+  /** claude 可执行文件显式段（对称 dshBin·优先级最高） */
+  claudeBin?: string;
 }
 
 export interface SpawnResult {
@@ -106,6 +119,31 @@ export interface SendMessageResult {
 const BARE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function normalizeDshSessionId(id: string): string {
   return BARE_UUID_RE.test(id) ? `session-${id}` : id;
+}
+
+// ── TM4 executor 改形面（claude code headless·TCOS 迁移任务书 4d4ec5190 §一期条1） ──
+
+/** claude 实勘位缺省（charter §一期条3：sg /opt/claude-code/claude 2.1.227 在位——
+ *  代码缺省=charter 裁定实勘位·env 显式覆盖生效·兜底三律形）。 */
+export const DEFAULT_CLAUDE_BIN = '/opt/claude-code/claude';
+
+/** claude bin 解析（显式 claudeBin→env 双读 TCOS_CLAUDE_BIN→TRIRMC_CLAUDE_BIN→缺省实勘位；
+ *  双读空串跳过——`??` 链不跳空串会遮蔽兜底键（白盒自捕实锚）。 */
+export function resolveClaudeBin(opts: { claudeBin?: string } = {}): string {
+  if (opts.claudeBin && opts.claudeBin.trim()) return opts.claudeBin.trim();
+  const t = (process.env.TCOS_CLAUDE_BIN ?? '').trim();
+  if (t) return t;
+  const r = (process.env.TRIRMC_CLAUDE_BIN ?? '').trim();
+  if (r) return r;
+  return DEFAULT_CLAUDE_BIN;
+}
+
+/** 执行器形解析（opts.execMode→env TCOS_EXEC_MODE ?? TRIRMC_EXEC_MODE→缺省 'dsh' 现役零变）。 */
+export function resolveExecMode(opts: { execMode?: 'dsh' | 'claude' } = {}): 'dsh' | 'claude' {
+  if (opts.execMode) return opts.execMode;
+  const env = (process.env.TCOS_EXEC_MODE ?? process.env.TRIRMC_EXEC_MODE ?? '').trim().toLowerCase();
+  if (env === 'claude') return 'claude';
+  return 'dsh';
 }
 
 const DEFAULT_OPTIONS: Required<Pick<SessionBridgeOptions, 'cwd' | 'agentsJsonTimeoutMs' | 'messageTimeoutMs' | 'spawnTimeoutMs'>> = {
@@ -191,10 +229,19 @@ export async function spawnSession(
   opts: SessionBridgeOptions = {},
 ): Promise<SpawnResult> {
   const o = { ...DEFAULT_OPTIONS, ...opts };
+  const mode = resolveExecMode(o);
   let bin: string, baseArgs: string[];
+  let preAssignedSessionId = '';   // claude 形预指派（--session-id 即会话 id·--resume 同 id 重入锚）
   try {
-    const res = resolveDshBin(o);
-    ({ bin, args: baseArgs } = buildArgs(res.bin, ['--profile', 'headless', task], o));   // da-4: employeeId 移出（dsh rc.2 无命名 CLI·防 task 污染）
+    if (mode === 'claude') {
+      // TM4 claude 形（charter §一期条1）：`claude -p "<task>" --session-id <预指派 uuid>`
+      const cb = resolveClaudeBin(o);
+      preAssignedSessionId = randomUUID();
+      ({ bin, args: baseArgs } = buildArgs(cb, ['-p', task, '--session-id', preAssignedSessionId], o));
+    } else {
+      const res = resolveDshBin(o);
+      ({ bin, args: baseArgs } = buildArgs(res.bin, ['--profile', 'headless', task], o));   // da-4: employeeId 移出（dsh rc.2 无命名 CLI·防 task 污染）
+    }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -207,6 +254,14 @@ export async function spawnSession(
       encoding: 'utf-8',
       env: { ...process.env, HOME: o.runAsUser ? `/home/${o.runAsUser}` : process.env.HOME },
     });
+    if (mode === 'claude') {
+      // claude 形：boot 输出非空=链通断言（回文面另核——spawn 真跑=claude 进程起+供应商调用一发）；
+      // 预指派 uuid 即会话 id（解析链为 dsh 形专用·claude 形零解析直回锚）。
+      if (!stdout.trim()) {
+        return { ok: false, error: 'claude spawn: empty boot output（链通断言败）' };
+      }
+      return { ok: true, agentId: employeeId, sessionId: preAssignedSessionId, name: employeeId };
+    }
     // 会话标识解析（容错两形：JSON 行双试+标识行正则——dsh boot 输出面）
     let sessionId = '';
     try {
@@ -280,10 +335,19 @@ export async function sendMessage(
 ): Promise<SendMessageResult> {
   sessionId = normalizeDshSessionId(sessionId);   // rc.2 前缀全形（registry 裸 uuid 防御）
   const o = { ...DEFAULT_OPTIONS, ...opts };
+  const mode = resolveExecMode(o);
   let bin: string, baseArgs: string[];
   try {
-    const res = resolveDshBin(o);
-    ({ bin, args: baseArgs } = buildArgs(res.bin, ['--profile', 'headless', '--session-id', sessionId, message], o));
+    if (mode === 'claude') {
+      // TM4 claude 形（charter §一期条1）：`claude --resume <sessionId> -p "<msg>"`——
+      // 同 id 重入；claude 认裸 uuid——registry 面 dsh 前缀形（session-<uuid>）防抖剥回。
+      const cb = resolveClaudeBin(o);
+      const rid = sessionId.startsWith('session-') ? sessionId.slice('session-'.length) : sessionId;
+      ({ bin, args: baseArgs } = buildArgs(cb, ['--resume', rid, '-p', message], o));
+    } else {
+      const res = resolveDshBin(o);
+      ({ bin, args: baseArgs } = buildArgs(res.bin, ['--profile', 'headless', '--session-id', sessionId, message], o));
+    }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err), timedOut: false };
   }

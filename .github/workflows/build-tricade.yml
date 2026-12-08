@@ -43,6 +43,8 @@ jobs:
         run: |
           cd TriCompany/packages/agent-core
           npm ci
+          mkdir -p node_modules
+          ln -sfn "$GITHUB_WORKSPACE/TriModel" node_modules/trimodel
           npm run build
           test -f dist/index.js && echo "agent-core dist OK"
 

@@ -65,7 +65,7 @@ function createTriMCDeps(): AgentLoopDeps {
     updateCacheState: updateCacheState as unknown as AgentLoopDeps['updateCacheState'],
     buildCacheMetrics: buildCacheMetrics as unknown as AgentLoopDeps['buildCacheMetrics'],
     getCacheControlConfig: (model) => getCacheControlConfig(model) as unknown as Record<string, unknown> | undefined,
-    checkToolPermission: checkToolPermission as AgentLoopDeps['checkToolPermission'],
+    checkToolPermission: checkToolPermission as unknown as AgentLoopDeps['checkToolPermission'],   // 修形①随族：既立 unknown 中转约定同形（TriMC/agent-core 域形差边界 cast）
   };
 }
 
@@ -82,7 +82,7 @@ export async function* agentLoop(options: AgentLoopOptions): AsyncGenerator<Agen
     systemPrompt: options.systemPrompt,
     messages: options.messages,
     cwd: options.cwd,
-    context: options.context as Record<string, unknown> | undefined,
+    context: options.context as unknown as Record<string, unknown> | undefined,   // 修形①随族：同上（ContextSources 索引签名域差边界 cast）
     tier: options.tier,
     // TriMC ToolSpec / PermissionEngine types diverge from agent-core (field naming)
     // but are runtime-compatible. Boundary casts at the DI layer.

@@ -1,6 +1,7 @@
-# DP1 v8 三仓 provisioning 配方（值席 COS 配方面·v7 二发单错收敛实锚承）
-# v7 实锚：build:os 零错到编译面·单错=contracts/resolver.ts TS2307 @tricompany/agent-core
-# （os 面 employee-registry→contracts/resolver→agent-core loadContractV3 编译+运行时真需）
+# DP1 v9 sibling+symlink 配方（值席 COS 配方面·v8 实锚=checkout 硬拒 workspace 外 path 承）
+# v8 实锚：Repository path ../TriCode is not under workspace——checkout path 硬拒 workspace 外面
+# v9=sibling/ 内层形：①-④ checkout path=sibling/<仓> ⑤ symlink ../<仓> 三路（TriRMC file:../ 解析面）
+# ⑥内层相对布局自然成立零 symlink 亦通（TriModel file:../TriCode=sibling/TriCode ✓·agent-core file:../../../TriModel=sibling/TriModel ✓）
 
 name: Build TriRMC
 
@@ -19,40 +20,46 @@ jobs:
         with:
           repository: MoRen9527/TriCode
           ref: 597fe7d
-          path: ../TriCode
-
-      - name: TriCode ci+build
-        run: |
-          npm ci --prefix ../TriCode || npm install --no-audit --prefix ../TriCode
-          npm run build --prefix ../TriCode
+          path: sibling/TriCode
 
       - name: Checkout TriModel
         uses: actions/checkout@v4
         with:
           repository: MoRen9527/TriModel
           ref: 59bb96e
-          path: ../TriModel
+          path: sibling/TriModel
 
-      - name: TriModel ci+build
-        run: |
-          npm ci --prefix ../TriModel || npm install --no-audit --prefix ../TriModel
-          npm run build --prefix ../TriModel
-
-      - name: Checkout TriCompany agent-core
+      - name: Checkout TriCompany
         uses: actions/checkout@v4
         with:
           repository: MoRen9527/TriCompany
           ref: 6b5d1b6
-          path: ../TriCompany
+          path: sibling/TriCompany
 
-      - name: agent-core ci+build
+      - name: Symlink ../ 形（TriRMC file:../ 三路解析面）
         run: |
-          npm ci --prefix ../TriCompany/packages/agent-core || npm install --no-audit --prefix ../TriCompany/packages/agent-core
-          npm run build --prefix ../TriCompany/packages/agent-core
+          ln -sfn /sibling/TriCode ../TriCode
+          ln -sfn /sibling/TriModel ../TriModel
+          ln -sfn /sibling/TriCompany ../TriCompany
 
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+
+      - name: TriCode ci+build
+        run: |
+          npm ci --prefix sibling/TriCode || npm install --no-audit --prefix sibling/TriCode
+          npm run build --prefix sibling/TriCode
+
+      - name: TriModel ci+build
+        run: |
+          npm ci --prefix sibling/TriModel || npm install --no-audit --prefix sibling/TriModel
+          npm run build --prefix sibling/TriModel
+
+      - name: agent-core ci+build
+        run: |
+          npm ci --prefix sibling/TriCompany/packages/agent-core || npm install --no-audit --prefix sibling/TriCompany/packages/agent-core
+          npm run build --prefix sibling/TriCompany/packages/agent-core
 
       - name: TriRMC npm ci
         run: npm ci || npm install --no-audit
@@ -63,7 +70,7 @@ jobs:
       - name: Assert dist os server
         run: |
           test -f dist/src/os/server.js
-          echo os dist present v8
+          echo os dist present v9
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

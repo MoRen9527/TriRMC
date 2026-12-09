@@ -1,45 +1,70 @@
-# ── TriRMC Build Pipeline（stage8 DP0 落位·草案 66b350f62 照形·现况适配 2026-12-09）──
-# 触发：v* tag push（DP1 预授权窗·台账 2688·CEO 保留面 SDE 裁窗）+ workflow_dispatch
-# 隔离形 AAT-2：CI runner 隔离跑·零触现役 daemon（8710 河源现役零扰·落位 commit 零 push）
-# D-46：零 secrets 值面（GITHUB_TOKEN 自动注入·零额外凭据）·D-39：零建议字段
-# 现况注：build 三 TS 错在途（fade001×2+app.ts cwd×1）——build step 首跑预期红·归因在途笔非管线形
-# runner=node 22（现役 TriRMC 工具链对表·TM5 重建链同族·草案 18 系勘过时适配）
-# package 步（TriCade 打包）候 CTO 定形摘除·artifact upload=DP2 MSI 衔接预留面
+# DP1 v8 三仓 provisioning 配方（值席 COS 配方面·v7 二发单错收敛实锚承）
+# v7 实锚：build:os 零错到编译面·单错=contracts/resolver.ts TS2307 @tricompany/agent-core
+# （os 面 employee-registry→contracts/resolver→agent-core loadContractV3 编译+运行时真需）
 
 name: Build TriRMC
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      # ── TriRMC checkout（v7 minimal：agent-core/TriCode/TriModel GH 面缺/零依赖摘除·CTO 两判毕·os 面 tsconfig 零 kit 依赖实锚）──
       - name: Checkout TriRMC
         uses: actions/checkout@v4
+
+      - name: Checkout TriCode
+        uses: actions/checkout@v4
+        with:
+          repository: MoRen9527/TriCode
+          ref: 597fe7d
+          path: ../TriCode
+
+      - name: TriCode ci+build
+        run: |
+          npm ci --prefix ../TriCode || npm install --no-audit --prefix ../TriCode
+          npm run build --prefix ../TriCode
+
+      - name: Checkout TriModel
+        uses: actions/checkout@v4
+        with:
+          repository: MoRen9527/TriModel
+          ref: 59bb96e
+          path: ../TriModel
+
+      - name: TriModel ci+build
+        run: |
+          npm ci --prefix ../TriModel || npm install --no-audit --prefix ../TriModel
+          npm run build --prefix ../TriModel
+
+      - name: Checkout TriCompany agent-core
+        uses: actions/checkout@v4
+        with:
+          repository: MoRen9527/TriCompany
+          ref: 6b5d1b6
+          path: ../TriCompany
+
+      - name: agent-core ci+build
+        run: |
+          npm ci --prefix ../TriCompany/packages/agent-core || npm install --no-audit --prefix ../TriCompany/packages/agent-core
+          npm run build --prefix ../TriCompany/packages/agent-core
+
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      # ── TriRMC 本体 build（build:os=DEM-028 本体增量面·rc=0 零错绿面；全量 tsc 7 错=A 窗销账面候·continue-on-error=假绿禁面不采）──
-      - name: Install TriRMC
-        run: npm ci
-      - name: Build TriRMC (os 面·DEM-028 增量)
+
+      - name: TriRMC npm ci
+        run: npm ci || npm install --no-audit
+
+      - name: Build TriRMC build:os
         run: npm run build:os
-      - name: Assert TriRMC artifacts
+
+      - name: Assert dist os server
         run: |
-          test -d dist/src/os && test -f dist/src/os/server.js
-          echo "TriRMC os dist present"
-      # ── TriCode build ──
-      # ── TriModel build ──
-      # ── agent-core build ──
-      - name: Assert artifacts
-        run: |
-          test -d dist/src/os && test -f dist/src/os/server.js
-          echo "TriRMC os dist present (allowlist proxy 面 8714 零联动)"
+          test -f dist/src/os/server.js
+          echo os dist present v8
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

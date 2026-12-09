@@ -1,0 +1,81 @@
+# DP1 v9 sibling+symlink 配方（值席 COS 配方面·v8 实锚=checkout 硬拒 workspace 外 path 承）
+# v8 实锚：Repository path ../TriCode is not under workspace——checkout path 硬拒 workspace 外面
+# v9=sibling/ 内层形：①-④ checkout path=sibling/<仓> ⑤ symlink ../<仓> 三路（TriRMC file:../ 解析面）
+# ⑥内层相对布局自然成立零 symlink 亦通（TriModel file:../TriCode=sibling/TriCode ✓·agent-core file:../../../TriModel=sibling/TriModel ✓）
+
+name: Build TriRMC
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout TriRMC
+        uses: actions/checkout@v4
+
+      - name: Checkout TriCode
+        uses: actions/checkout@v4
+        with:
+          repository: MoRen9527/TriCode
+          ref: 597fe7d2d4878740ed34ed324ae3b307ee1756f8
+          path: sibling/TriCode
+
+      - name: Checkout TriModel
+        uses: actions/checkout@v4
+        with:
+          repository: MoRen9527/TriModel
+          ref: 59bb96e0ee4bd7846acc438e3ebb53ab3edb247f
+          path: sibling/TriModel
+
+      - name: Checkout TriCompany
+        uses: actions/checkout@v4
+        with:
+          repository: MoRen9527/TriCompany
+          ref: 6b5d1b642915e35b86d89663d4df6a252091db81
+          path: sibling/TriCompany
+
+      - name: Symlink ../ 形（TriRMC file:../ 三路解析面·v11 绝对 target 形）
+        run: |
+          ln -sfn "$GITHUB_WORKSPACE/sibling/TriCode" ../TriCode
+          ln -sfn "$GITHUB_WORKSPACE/sibling/TriModel" ../TriModel
+          ln -sfn "$GITHUB_WORKSPACE/sibling/TriCompany" ../TriCompany
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: TriCode ci+build
+        run: |
+          npm ci --prefix sibling/TriCode || npm install --no-audit --prefix sibling/TriCode
+          npm run build --prefix sibling/TriCode
+
+      - name: TriModel ci+build
+        run: |
+          npm ci --prefix sibling/TriModel || npm install --no-audit --prefix sibling/TriModel
+          npm run build --prefix sibling/TriModel
+
+      - name: agent-core ci+build
+        run: |
+          npm ci --prefix sibling/TriCompany/packages/agent-core || npm install --no-audit --prefix sibling/TriCompany/packages/agent-core
+          npm run build --prefix sibling/TriCompany/packages/agent-core
+
+      - name: "Assert agent-core dist (解析前置 fail-fast)"
+        run: ls -la ../TriCompany/packages/agent-core/dist/index.d.ts
+      - name: TriRMC npm ci
+        run: npm ci || npm install --no-audit
+
+      - name: Build TriRMC build:os
+        run: npm run build:os
+
+      - name: Assert dist os server
+        run: |
+          test -f dist/src/os/server.js
+          echo os dist present v9
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: trirmc-dist
+          path: dist/

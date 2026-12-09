@@ -36,11 +36,12 @@ jobs:
           ref: 6b5d1b642915e35b86d89663d4df6a252091db81
           path: sibling/TriCompany
 
-      - name: Symlink ../ 形（TriRMC file:../ 三路解析面）
+      - name: Symlink ../ 形（TriRMC file:../ 三路解析面·v11 绝对 target 形）
         run: |
           ln -sfn /sibling/TriCode ../TriCode
           ln -sfn /sibling/TriModel ../TriModel
           ln -sfn /sibling/TriCompany ../TriCompany
+          ls -la ../TriCompany/packages/agent-core/dist/index.d.ts
 
       - uses: actions/setup-node@v4
         with:

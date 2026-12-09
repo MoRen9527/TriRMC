@@ -38,9 +38,9 @@ jobs:
 
       - name: Symlink ../ 形（TriRMC file:../ 三路解析面·v11 绝对 target 形）
         run: |
-          ln -sfn /sibling/TriCode ../TriCode
-          ln -sfn /sibling/TriModel ../TriModel
-          ln -sfn /sibling/TriCompany ../TriCompany
+          ln -sfn "$GITHUB_WORKSPACE/sibling/TriCode" ../TriCode
+          ln -sfn "$GITHUB_WORKSPACE/sibling/TriModel" ../TriModel
+          ln -sfn "$GITHUB_WORKSPACE/sibling/TriCompany" ../TriCompany
           ls -la ../TriCompany/packages/agent-core/dist/index.d.ts
 
       - uses: actions/setup-node@v4

@@ -61,7 +61,7 @@ jobs:
           npm ci --prefix sibling/TriCompany/packages/agent-core || npm install --no-audit --prefix sibling/TriCompany/packages/agent-core
           npm run build --prefix sibling/TriCompany/packages/agent-core
 
-      - name: Assert agent-core dist (file: 解析前置·fail-fast)
+      - name: "Assert agent-core dist (解析前置 fail-fast)"
         run: ls -la ../TriCompany/packages/agent-core/dist/index.d.ts
       - name: TriRMC npm ci
         run: npm ci || npm install --no-audit

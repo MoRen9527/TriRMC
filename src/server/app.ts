@@ -24,6 +24,9 @@ import {
   spawnSession,
   listAgents,
   sendMessage,
+  resolveSessionId,
+  seatCwdForSend,
+  writeSeatRegistration,
   buildRegistry,
   type AgentSession,
   type SessionBridgeOptions,
@@ -266,8 +269,18 @@ export function createTriMCApp(env: TriMCEnv) {
             typeof rawTimeout === "number" && Number.isFinite(rawTimeout)
               ? Math.min(Math.max(rawTimeout, 30_000), 600_000)
               : bridgeOptions.messageTimeoutMs;
-          const bridge = await sendMessage(session.sessionId, body.message, {
+          // v1.2（CTO ae9b5d15d·STE b 红修）：sessionId 三阶解析——registry 席名非 UUID 时下探
+          // 席位注册件；两阶皆无 UUID=502 明报（不盲传席名致 bridge_failed 静默）。
+          const _rid = resolveSessionId(session.agentId || session.name, registrySnapshot as Array<{ agentId: string; sessionId: string }>, bridgeOptions);
+          if (!_rid.uuid) {
+            res.writeHead(502, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'bridge_failed',
+              detail: `sessionId 不可解析（registry/席位件皆无 UUID·stage=${_rid.stage}）——v1.2 三阶解析拒盲传` }));
+            return;
+          }
+          const bridge = await sendMessage(_rid.sessionId, body.message, {
             ...bridgeOptions,
+            cwd: seatCwdForSend(session.agentId || session.name, bridgeOptions) ?? bridgeOptions.cwd,   // v1.3 席位 cwd 注入
             messageTimeoutMs: perCallTimeout,
           });
           if (bridge.ok) {
@@ -318,6 +331,10 @@ export function createTriMCApp(env: TriMCEnv) {
             return;
           }
           const spawned = await spawnSession(body.name, body.task, bridgeOptions);
+          // v1.2 三写点之二（daemon 兜底写）：spawn 成功→写 <seat>.json（缺即写·覆盖形）
+          if (spawned.ok && spawned.agentId && spawned.sessionId) {
+            try { writeSeatRegistration(spawned.agentId, spawned.sessionId, String(body.cwd ?? ''), bridgeOptions); } catch { /* 注册面零阻断 */ }
+          }
           if (!spawned.ok || !spawned.agentId) {
             res.writeHead(502, { 'content-type': 'application/json' });
             res.end(JSON.stringify({ ok: false, error: 'spawn_failed', message: spawned.error }));

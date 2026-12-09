@@ -18,27 +18,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      # ── 四仓 checkout（DP1 兄弟仓拓扑补齐·BOD 面①）──
+      # ── TriRMC checkout（v7 minimal：agent-core/TriCode/TriModel GH 面缺/零依赖摘除·CTO 两判毕·os 面 tsconfig 零 kit 依赖实锚）──
       - name: Checkout TriRMC
         uses: actions/checkout@v4
-      - name: Checkout TriCode
-        uses: actions/checkout@v4
-        with:
-          repository: MoRen9527/TriCode
-          ref: main
-          path: sibling/TriCode
-      - name: Checkout TriModel
-        uses: actions/checkout@v4
-        with:
-          repository: MoRen9527/TriModel
-          ref: main
-          path: sibling/TriModel
-      - name: Checkout agent-core
-        uses: actions/checkout@v4
-        with:
-          repository: MoRen9527/agent-core
-          ref: main
-          path: sibling/agent-core
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -52,26 +34,8 @@ jobs:
           test -d dist/src/os && test -f dist/src/os/server.js
           echo "TriRMC os dist present"
       # ── TriCode build ──
-      - name: Install TriCode
-        run: npm ci --prefix sibling/TriCode || echo "[tri] TriCode npm ci skip/零 package.json 形面如实"
-        continue-on-error: true
-      - name: Build TriCode
-        run: npm run build --prefix sibling/TriCode || echo "[tri] TriCode build 零 build script 形面如实"
-        continue-on-error: true
       # ── TriModel build ──
-      - name: Install TriModel
-        run: npm ci --prefix sibling/TriModel || echo "[tri] TriModel npm ci skip面如实"
-        continue-on-error: true
-      - name: Build TriModel
-        run: npm run build --prefix sibling/TriModel || echo "[tri] TriModel build 面如实"
-        continue-on-error: true
       # ── agent-core build ──
-      - name: Install agent-core
-        run: npm ci --prefix sibling/agent-core || echo "[core] agent-core npm ci skip面如实"
-        continue-on-error: true
-      - name: Build agent-core
-        run: npm run build --prefix sibling/agent-core || echo "[core] agent-core build 面如实"
-        continue-on-error: true
       - name: Assert artifacts
         run: |
           test -d dist/src/os && test -f dist/src/os/server.js

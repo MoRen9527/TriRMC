@@ -60,7 +60,7 @@ test('§4.3 回退触发③：SDK 依赖异常（query throw）→ fail-visible 
   const sent = await sdkSend(sid, 'msg', deps, { execMode: 'sdk' });
   assert.equal(sent.ok, false);
   assert.equal(sent.mode, 'dsh-fallback');
-  assert.match(sent.err ?? '', /sdk_send_error.*sdk dependency anomaly/);
+  assert.match(sent.err ?? '', /sdk_query_error.*sdk dependency anomaly/);   // 首验面 throw=verifier 路径具名（fail-visible 同源）
 });
 
 test('非 sdk 模式分流：execMode dsh/claude → 调用面 session-bridge 现役（本件零涉）', async () => {

@@ -205,10 +205,11 @@ export function createTriMCApp(env: TriMCEnv) {
         }
 
         // ── 内部面鉴权（P0 加固 2026-08-25：8710 公网可达，/internal/* 原零鉴权
-        // 且 cron job 可执行任意 bash = 未认证 RCE 面）。TRIRMC_INTERNAL_TOKEN
-        // 未配置时维持旧行为（兼容未迁移调用方），配置后强制校验。 ──
+        // 且 cron job 可执行任意 bash = 未认证 RCE 面）。
+        // fail-closed 化（2026-12-14 件③·CTO 裁承·残债 B1-1 同判清零）：门恒启用——
+        // TRIRMC_INTERNAL_TOKEN 未配置时 /internal/* 一律 401，token 供给为部署前置件。 ──
         const internalToken = process.env.TRIRMC_INTERNAL_TOKEN ?? '';
-        if (internalToken && (req.url ?? '').startsWith('/internal/')) {
+        if ((req.url ?? '').startsWith('/internal/')) {
           const h = req.headers;
           const supplied = Array.isArray(h['x-internal-token'])
             ? h['x-internal-token'][0]

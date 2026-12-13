@@ -481,3 +481,18 @@ export function seatWorkspacePath(seat: string, opts: SessionBridgeOptions = {})
 export function seatCwdForSend(seat: string, opts: SessionBridgeOptions = {}): string | undefined {
   return seatWorkspacePath(seat, opts) ?? undefined;
 }
+
+/** dsh-cwd 修复回源（2026-12-14 N3·原河源 bin hotpatch 形 sessionCwdForSend 代还移植——归属注=m-duty-fsd
+ *  Dec 11 bin patch 形同构回源）：session projection identity.cwd 为准——投影读得 cwd 即用·无投影/读败
+ *  回退 seatCwdForSend 席位 workspace 形（零行为破坏·回退链保）。 */
+export function sessionCwdForSend(sessionId: string, seat: string, opts: SessionBridgeOptions = {}): string | undefined {
+  const home = opts.runAsUser ? `/home/${opts.runAsUser}` : process.env.HOME || '';
+  const normalized = normalizeDshSessionId(sessionId);
+  const projection = join(home, '.dsh', 'storages', 'session_projcache', 'sessions', `${normalized}.json`);
+  try {
+    const doc = JSON.parse(readFileSync(projection, 'utf-8')) as { record?: { identity?: { cwd?: unknown } } };
+    const cwd = doc.record?.identity?.cwd;
+    if (typeof cwd === 'string' && cwd.trim()) return cwd;
+  } catch { /* 无投影走回退 */ }
+  return seatCwdForSend(seat, opts) ?? undefined;
+}

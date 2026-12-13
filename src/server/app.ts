@@ -1,5 +1,6 @@
 ﻿import { createServer, type Server } from 'node:http';
 import * as path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { resolveStorePath } from '@tricompany/agent-core';
 import type { TriMCEnv } from '../config/env.js';
 import { createOsSinkWiring } from './os-sink-wiring.js';
@@ -154,6 +155,23 @@ export function createTriMCApp(env: TriMCEnv) {
           // cron 块对齐 TriLC app.ts healthz：{enabled, jobCount, degraded, consecutiveFailures}
           // （enabled = service running；字段名与 TriLC healthz 一致）
           const cronStatus = cronService ? await cronService.getStatus() : null;
+          // B8② 形移植（TriMLC dca3447·RHY-T1①）: seats 九字段段——拉 keeper /seats（口文件=
+          // storePath 邻面 b8-dispatch-port.txt·1.5s fail-soft 零阻主面·keeper 不可达=null 如实）
+          let seatsHealth: { seats: unknown; degraded: boolean } | null = null;
+          try {
+            const portFile = path.join(path.dirname(resolveStorePath()), 'b8-dispatch-port.txt');
+            const kp = Number(readFileSync(portFile, 'utf-8').trim());
+            if (Number.isFinite(kp) && kp > 0) {
+              const ac = new AbortController();
+              const t = setTimeout(() => ac.abort(), 1500);
+              const r = await fetch(`http://127.0.0.1:${kp}/seats`, { signal: ac.signal });
+              clearTimeout(t);
+              if (r.ok) {
+                const doc = await r.json() as { seats?: unknown; degraded?: boolean };
+                seatsHealth = { seats: doc.seats ?? null, degraded: Boolean(doc.degraded) };
+              }
+            }
+          } catch { seatsHealth = null; }
           res.writeHead(200, { 'content-type': 'application/json' });
           res.end(
             JSON.stringify({
@@ -164,6 +182,9 @@ export function createTriMCApp(env: TriMCEnv) {
               // FADE-001 F5（观测投影形 c2）: store/log 真值面直读——运维定位
               // 从「猜 env 键」变「healthz 读真值」。纯增量零行为变化。
               storePath: resolveStorePath(),
+              // B8② 形移植（RHY-T1①）: seats 九字段段+degraded 汇总（writer_count>1=degraded·keeper 不可达=null 如实）
+              seats: seatsHealth?.seats ?? null,
+              seats_degraded: seatsHealth?.degraded ?? false,
               logPath: cronLogDir,
               cron: cronStatus
                 ? {

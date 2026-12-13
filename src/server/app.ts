@@ -216,7 +216,7 @@ export function createTriMCApp(env: TriMCEnv) {
             : (typeof h.authorization === 'string' && h.authorization.startsWith('Bearer ')
                 ? h.authorization.slice(7)
                 : h['x-internal-token']);
-          if (supplied !== internalToken) {
+          if (!supplied || supplied !== internalToken) {
             res.writeHead(401, { 'content-type': 'application/json' });
             res.end(JSON.stringify({ error: 'unauthorized: missing or invalid X-Internal-Token' }));
             return;

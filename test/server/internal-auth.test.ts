@@ -87,6 +87,19 @@ describe('TriMC /internal token auth gate', () => {
     });
     assert.equal(anyToken.status, 401);
   });
-  // 注：未配置态+显式空值头（x-internal-token: ''）现势=过门（supplied==''==token 相等）——
-  // =件③ 零逻辑增改红线内不可修残缝（生产态 token 必设不触·已呈报候 CTO 一行补勘），测试零固化。
+  it('空值头一律 401（残缝一行闭·件③补勘 CTO 裁 2026-12-14 00:43:30 承）', async () => {
+    delete process.env.TRIRMC_INTERNAL_TOKEN;
+    const emptyToken = await fetch(`${baseUrl}/internal/v1/config/sync/status`, {
+      headers: { 'x-internal-token': '' },
+    });
+    assert.equal(emptyToken.status, 401);
+  });
+
+  it('token 配置态：空值头同样 401（!supplied 前置全态覆盖）', async () => {
+    process.env.TRIRMC_INTERNAL_TOKEN = TOKEN;
+    const emptyToken = await fetch(`${baseUrl}/internal/v1/config/sync/status`, {
+      headers: { 'x-internal-token': '' },
+    });
+    assert.equal(emptyToken.status, 401);
+  });
 });

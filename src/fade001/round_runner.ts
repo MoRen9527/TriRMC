@@ -364,9 +364,8 @@ export function probeActivationGate(paths: GateProbePaths, checks: Record<string
 }
 
 // ── O2 件① R3 点火闸·证据采集薄壳（CTO 定形 bf5f57d82+追认承录 2e1704d17） ──
-
-/** 件③ feed 输入锚（rc.3 点火 charter/manifest input 段引用形·RoundParams.input_anchor 窄化目标） */
-export interface InputAnchor { path: string; sha256: string; }
+// InputAnchor 接口已全摘（勘正 adb36aff7 §六 v2：消费位=fade-008 转形链侧〔TriCompany〕·
+// TriRMC 侧零消费位全摘干净形——InputAnchor 形可复用于 fade-008 侧转形机制设计候窗）。
 
 export interface IgnitionCollectOpts {
   /** rev-parse 回落形锚（CTO 追认③·显式锚 ref 优先——缺省双双=HEAD）
@@ -752,8 +751,9 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
   // ── O2 件① R3 点火闸接线（CTO 定形 bf5f57d82·追认承录 2e1704d17·起跑区三闸同族位第四闸）──
   // ignitionGate 纯函数判定（ipd_bridge 本体零改·证据采集薄壳注入形照头注自述）——
   // 拒形=点火链中止+run journal 落 ignition_refused 事件（具名码照守·detail 随·fail-closed）。
-  // 件③ feed 锚（rc.3 input 段引用束 sha256 字节级对表·漂移拒具名码）+rc.2 参考注（只注不入
-  // input 对象·BOD 令如实注参考面）同域接线。
+  // 勘正承录（adb36aff7 §六·CEO 07:48+07:50 两次指正）：feed 锚校验段+rc2_ref_note 注记段
+  // 已摘（裁定 C·v2 正名位=fade-008 转形链侧 agile 任务书源件引用锚·非 rc.3 点火输入）——
+  // 点火链回归「三条件已足」纯净形（ignitionGate 三条件=IPD 改造完成证据·接闸语义正确不动）。
   if (io.ignitionProbe) {
     const _ev = io.ignitionProbe(params);
     const _g = ignitionGate(_ev);
@@ -761,22 +761,6 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
       appendStateJournal(String(params.runDir ?? ''), { event: 'ignition_refused', code: _g.code, detail: _g.detail });
       return { exit: { kind: 'failed', detail: `ignition refused（${_g.code}: ${_g.detail}）——R3 点火闸 fail-closed` },
         rounds_run: 0, rounds_started: 0, final_state: st };
-    }
-    // 件③ feed 锚校验（input_anchor 显式带时·sha256 字节级对表——校验锚非密值·全值入 journal 对表可读）
-    const _ia = params.input_anchor as InputAnchor | undefined;
-    if (_ia && typeof _ia === 'object' && typeof _ia.path === 'string' && typeof _ia.sha256 === 'string') {
-      let _actual = '';
-      try { _actual = createHash('sha256').update(readFileSync(_ia.path)).digest('hex'); } catch { /* 读败=漂移拒形 */ }
-      if (_actual !== _ia.sha256) {
-        const _d = `input 锚漂移（expect=${_ia.sha256} actual=${_actual || '∅'} path=${_ia.path}）`;
-        appendStateJournal(String(params.runDir ?? ''), { event: 'ignition_refused', code: 'ignition_refused_input_anchor_mismatch', detail: _d });
-        return { exit: { kind: 'failed', detail: `ignition refused（ignition_refused_input_anchor_mismatch: ${_d}）——件③ feed 校验 fail-closed` },
-          rounds_run: 0, rounds_started: 0, final_state: st };
-      }
-    }
-    // rc.2 两席意见参考注（只注不入 input 对象·journal 注记面·BOD 令如实注）
-    if (typeof params.rc2_ref_note === 'string' && params.rc2_ref_note.trim()) {
-      appendStateJournal(String(params.runDir ?? ''), { event: 'rc2_ref_note', note: params.rc2_ref_note.slice(0, 300) });
     }
   }
 

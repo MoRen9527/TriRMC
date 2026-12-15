@@ -9,7 +9,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import {
   runLoop, collectIgnitionEvidence,
   type RoundRunnerIo, type ChainRunner, type RunResult, type RoundParams,
@@ -176,51 +175,9 @@ describe('runLoop R3 点火闸接线（起跑区第四闸）', () => {
     assert.notStrictEqual(out.exit?.kind, 'failed');
     assert.ok(calls.length >= 1);
   });
-  it('l. 件③ feed 锚匹配→放行（sha256 字节级对表）', async () => {
-    seedFlag('test');
-    const feedPath = path.join(runDir, 'feed.json');
-    const feedBytes = Buffer.from('{"opinions_total":75}', 'utf8');
-    writeFileSync(feedPath, feedBytes);
-    const sha = createHash('sha256').update(feedBytes).digest('hex');
-    const { runner, calls } = makeRunner([{ verdict: 'loop_exit' }, { verdict: 'loop_exit' }]);
-    const out = await runLoop(makeIo(runner, () => GOOD_EV),
-      { params: { run_id: 'l1', runDir, input_anchor: { path: feedPath, sha256: sha } } });
-    assert.notStrictEqual(out.exit?.kind, 'failed');
-    assert.ok(calls.length >= 1);
-  });
-  it('m. 件③ feed 锚漂移→拒 ignition_refused_input_anchor_mismatch+journal', async () => {
-    seedFlag('test');
-    const feedPath = path.join(runDir, 'feed.json');
-    writeFileSync(feedPath, Buffer.from('{"opinions_total":75}', 'utf8'));
-    const { runner, calls } = makeRunner([{ verdict: 'loop_exit' }]);
-    const out = await runLoop(makeIo(runner, () => GOOD_EV),
-      { params: { run_id: 'm1', runDir, input_anchor: { path: feedPath, sha256: '0'.repeat(64) } } });
-    assert.strictEqual(out.exit?.kind, 'failed');
-    assert.ok(String(out.exit.detail).includes('ignition_refused_input_anchor_mismatch'));
-    assert.strictEqual(calls.length, 0);
-    const ev = journalLines().filter((j) => j.event === 'ignition_refused');
-    assert.strictEqual(ev.length, 1);
-    assert.strictEqual(ev[0].code, 'ignition_refused_input_anchor_mismatch');
-    assert.ok(String(ev[0].detail).includes('input 锚漂移'));
-  });
-  it('n. rc2_ref_note→journal 只注不入（不阻判定）', async () => {
-    seedFlag('test');
-    const { runner, calls } = makeRunner([{ verdict: 'loop_exit' }, { verdict: 'loop_exit' }]);
-    const out = await runLoop(makeIo(runner, () => GOOD_EV),
-      { params: { run_id: 'n1', runDir, rc2_ref_note: 'rc.2 两席意见=参考面不入正式输入（BOD 令）' } });
-    assert.notStrictEqual(out.exit?.kind, 'failed');
-    assert.ok(calls.length >= 1);
-    const notes = journalLines().filter((j) => j.event === 'rc2_ref_note');
-    assert.strictEqual(notes.length, 1);
-    assert.ok(String(notes[0].note).includes('参考面'));
-  });
-  it('o. gate 拒优先序：base=head+feed 锚漂移同带→先 gate 拒', async () => {
-    seedFlag('test');
-    const { runner } = makeRunner([{ verdict: 'loop_exit' }]);
-    const out = await runLoop(makeIo(runner, () => ({ ...GOOD_EV, base_commit: 's', head_commit: 's' })),
-      { params: { run_id: 'o1', runDir, input_anchor: { path: path.join(runDir, 'nope.json'), sha256: '0'.repeat(64) } } });
-    assert.strictEqual(out.exit?.kind, 'failed');
-    assert.ok(String(out.exit.detail).includes('ignition_refused_no_change_evidence'));
-    assert.ok(!String(out.exit.detail).includes('input_anchor_mismatch'));
+  it('l-n. 勘正摘（adb36aff7 §六·CEO 07:48+07:50 指正）：feed 锚 l/m+rc2_ref_note n+优先序 o 四案已随段摘除——本案=占位勘正注', () => {
+    // v1 案族已摘（feed 锚校验段+rc2_ref_note 注记段移除·裁定 C v2：意见书锚消费位=
+    // fade-008 转形链侧 agile 任务书源件引用锚·点火链回归三条件纯净形·接闸语义不动）
+    assert.ok(true);
   });
 });

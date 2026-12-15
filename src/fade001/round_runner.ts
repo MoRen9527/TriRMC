@@ -27,6 +27,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { ignitionGate, type IgnitionEvidence } from './ipd_bridge.js';
 
 export const FUSE_MAX_ROUNDS = 8;          // ①8 轮 FUSE 值面（D1 §一 L21 定谳值·边界案=F-2 7→8 钉）
 export const EXIT_GATE = 95;               // 轮转边 EXIT≥95→prod（≥95 含边界·唯一程序自动边）
@@ -275,6 +276,9 @@ export interface RoundRunnerIo {
   queueRoot: string;
   /** D6 gate 判读（子进程 CLI·TC 检出路径注入——产线=/srv/fleet/TriCompany·929 现位） */
   activationProbe?: (checks: Record<string, unknown>) => ActivationVerdict;
+  /** O2 件① R3 点火闸证据采集（CTO 定形 bf5f57d82·追认承录 2e1704d17·注入形照 activationProbe
+   *  先例——白盒注入形·产线=collectIgnitionEvidence 文件面采集·未注入=零闸不拦照跑） */
+  ignitionProbe?: (params: RoundParams) => IgnitionEvidence;
   /** 十段链 runner（注入面·节 4 spawn 七席接装） */
   chainRunner: ChainRunner;
   /** 时刻串现查面（D-47：调用面传现查原值·件内零推算零估读） */
@@ -357,6 +361,56 @@ export function probeActivationGate(paths: GateProbePaths, checks: Record<string
     timeout: 30_000,
   });
   return JSON.parse(out) as ActivationVerdict;
+}
+
+// ── O2 件① R3 点火闸·证据采集薄壳（CTO 定形 bf5f57d82+追认承录 2e1704d17） ──
+
+/** 件③ feed 输入锚（rc.3 点火 charter/manifest input 段引用形·RoundParams.input_anchor 窄化目标） */
+export interface InputAnchor { path: string; sha256: string; }
+
+export interface IgnitionCollectOpts {
+  /** rev-parse 回落形锚（CTO 追认③·显式锚 ref 优先——缺省双双=HEAD）
+   *  如实注：manifest 家族活体无 commit 锚（fe2b rc.1 实锚·勘定卷 bb11bc80c）→现行恒走回落形 */
+  baseRev?: string;
+  headRev?: string;
+  /** rev-parse 注入面（白盒 tmp 形·产线缺省=execFileSync git rev-parse） */
+  revParse?: (ref: string) => string;
+}
+
+/**
+ * IgnitionEvidence 四字段采集（文件面薄壳·照 ipd_bridge.ts 头注「env/文件面薄壳由调用方
+ * （round_runner）注入」自述形·纯函数判定零改照守）：
+ *   base/head = manifest.json base_commit/head_commit 字段优先（确定性）·缺→rev-parse 回落（如实注）；
+ *   closeout_ready = close-acceptance.json 存在 && manifest.run_state==='ok'
+ *     （CTO 追认①·活体勘定 close-acceptance 无 ready 状态字段→对表合取形）；
+ *   ceo_approved = ceo-ruling.json 存在 && decision==='approved'
+ *     （decision 主键名·round_runner L2247 CTO 键名 drift 勘正承录对齐）。
+ * 零抛形：卷面缺/坏=对应字段如实 false/空——拒形交 ignitionGate 纯函数判·采集面零阻断。
+ */
+export function collectIgnitionEvidence(runDir: string, opts: IgnitionCollectOpts = {}): IgnitionEvidence {
+  let manifest: Record<string, unknown> = {};
+  try {
+    manifest = JSON.parse(readFileSync(path.join(runDir, 'manifest.json'), 'utf8')) as Record<string, unknown>;
+  } catch { /* 缺/坏=空形如实 */ }
+  let base_commit = typeof manifest.base_commit === 'string' ? manifest.base_commit : '';
+  let head_commit = typeof manifest.head_commit === 'string' ? manifest.head_commit : '';
+  if (!base_commit || !head_commit) {
+    // 回落 rev-parse（CTO 追认③·定形「缺失回落 rev-parse 并如实注」）
+    const rp = opts.revParse ?? ((ref: string) =>
+      execFileSync('git', ['rev-parse', ref], { encoding: 'utf8' }).trim());
+    try {
+      base_commit = base_commit || rp(opts.baseRev ?? 'HEAD');
+      head_commit = head_commit || rp(opts.headRev ?? 'HEAD');
+    } catch { /* rev-parse 败=空·gate 拒形承 */ }
+  }
+  const closeout_ready = existsSync(path.join(runDir, 'close-acceptance.json'))
+    && String(manifest.run_state ?? '') === 'ok';
+  let ceo_approved = false;
+  try {
+    const ruling = JSON.parse(readFileSync(path.join(runDir, 'ceo-ruling.json'), 'utf8')) as Record<string, unknown>;
+    ceo_approved = String(ruling.decision ?? '') === 'approved';
+  } catch { /* 缺/坏=false 如实 */ }
+  return { base_commit, head_commit, closeout_ready, ceo_approved };
 }
 
 // ── loop 引擎本体（D1 §一 while 体照铸） ──────────────────────────────
@@ -693,6 +747,37 @@ export async function runLoop(io: RoundRunnerIo, ignite: { params: RoundParams; 
       };
     }
     gateVerdict = v;
+  }
+
+  // ── O2 件① R3 点火闸接线（CTO 定形 bf5f57d82·追认承录 2e1704d17·起跑区三闸同族位第四闸）──
+  // ignitionGate 纯函数判定（ipd_bridge 本体零改·证据采集薄壳注入形照头注自述）——
+  // 拒形=点火链中止+run journal 落 ignition_refused 事件（具名码照守·detail 随·fail-closed）。
+  // 件③ feed 锚（rc.3 input 段引用束 sha256 字节级对表·漂移拒具名码）+rc.2 参考注（只注不入
+  // input 对象·BOD 令如实注参考面）同域接线。
+  if (io.ignitionProbe) {
+    const _ev = io.ignitionProbe(params);
+    const _g = ignitionGate(_ev);
+    if (!_g.ok) {
+      appendStateJournal(String(params.runDir ?? ''), { event: 'ignition_refused', code: _g.code, detail: _g.detail });
+      return { exit: { kind: 'failed', detail: `ignition refused（${_g.code}: ${_g.detail}）——R3 点火闸 fail-closed` },
+        rounds_run: 0, rounds_started: 0, final_state: st };
+    }
+    // 件③ feed 锚校验（input_anchor 显式带时·sha256 字节级对表——校验锚非密值·全值入 journal 对表可读）
+    const _ia = params.input_anchor as InputAnchor | undefined;
+    if (_ia && typeof _ia === 'object' && typeof _ia.path === 'string' && typeof _ia.sha256 === 'string') {
+      let _actual = '';
+      try { _actual = createHash('sha256').update(readFileSync(_ia.path)).digest('hex'); } catch { /* 读败=漂移拒形 */ }
+      if (_actual !== _ia.sha256) {
+        const _d = `input 锚漂移（expect=${_ia.sha256} actual=${_actual || '∅'} path=${_ia.path}）`;
+        appendStateJournal(String(params.runDir ?? ''), { event: 'ignition_refused', code: 'ignition_refused_input_anchor_mismatch', detail: _d });
+        return { exit: { kind: 'failed', detail: `ignition refused（ignition_refused_input_anchor_mismatch: ${_d}）——件③ feed 校验 fail-closed` },
+          rounds_run: 0, rounds_started: 0, final_state: st };
+      }
+    }
+    // rc.2 两席意见参考注（只注不入 input 对象·journal 注记面·BOD 令如实注）
+    if (typeof params.rc2_ref_note === 'string' && params.rc2_ref_note.trim()) {
+      appendStateJournal(String(params.runDir ?? ''), { event: 'rc2_ref_note', note: params.rc2_ref_note.slice(0, 300) });
+    }
   }
 
   // 首轮知情停点消费面（resume_stage 续跑边·pending-retry 轮下轮=--resume-stage 7 形）
